@@ -6362,7 +6362,9 @@ function toV2(rec) {
 const KIND_DIR = { '교사용 평가자료': '평가자료', '학교 프린트': '학습지' };
 const isExam = k => k === '시험지' || k === '학교 프린트';
 const schoolOf = name => ((/\S+(?:중학교|고등학교|여중|여고|중|고)(?=\s|$)/.exec(name || '') || [])[0]) || name;
-const bankDirParts = rec => [rec.과목, rec.대단원 ? withNo(bigNo(rec.과목, rec.대단원), rec.대단원) : '미분류', rec.중단원 ? withNo(unitNo(rec.과목, rec.중단원), rec.중단원) : '미분류', KIND_DIR[rec.자료] || rec.자료, (rec.자료 === '기출' ? rec.학교 : isExam(rec.자료) ? schoolOf(rec.교재) : rec.출판사) || '기타'].map(safeName);
+/* 시중교재: 출판사 칸이 비어 있으면 교재 이름에서 과목을 뺀 이름(개념원리 공통수학1 → 개념원리)으로 폴더 */
+const bookSeries = (book, subj) => String(book || '').replace(subj || '\u0000', '').replace(/\s+/g, ' ').trim();
+const bankDirParts = rec => [rec.과목, rec.대단원 ? withNo(bigNo(rec.과목, rec.대단원), rec.대단원) : '미분류', rec.중단원 ? withNo(unitNo(rec.과목, rec.중단원), rec.중단원) : '미분류', KIND_DIR[rec.자료] || rec.자료, (rec.자료 === '기출' ? rec.학교 : isExam(rec.자료) ? schoolOf(rec.교재) : rec.출판사 || (rec.자료 === '시중교재' ? bookSeries(rec.교재, rec.과목) : '')) || '기타'].map(safeName);
 /* 같은 학교 폴더에 여러 시험이 모이므로 시험지·학습지는 시험 이름을 파일 이름 앞에 */
 const toMm = v => +(v * 25.4 / 72).toFixed(1);   // 사진 크기는 PDF 점(pt) → 문제 파일에는 mm 로 적음
 const bankFileName = rec => safeName(isExam(rec.자료) ? `${rec.교재}_${rec.파일}` : rec.파일);   // 기출은 파일 칸이 이미 26년_태전고_공통수학2_중간_16번
