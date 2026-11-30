@@ -245,7 +245,7 @@ label:has(> input[type=checkbox]), label:has(> input[type=radio]) { display: inl
   <span class="conv-only"><label class="f">자료 종류<select id="s-kind"><option>교과서</option><option>교사용 평가자료</option><option>시중교재</option><option>기출</option><option>시험지</option><option>학교 프린트</option></select></label></span>
   <span class="conv-only" id="ex-sec" hidden><label class="f">연도<input id="s-year" size="4" placeholder="26"></label><label class="f">학교<input id="s-school" size="7" placeholder="태전고"></label><label class="f">시험<select id="s-exam"><option>중간</option><option>기말</option></select></label></span>
   <span class="conv-only" id="wb-sec" hidden><label class="f">평가 구분<select id="s-wb"><option>소단원 확인</option><option>중단원 수준별</option><option>대단원 TEST</option></select></label></span>
-  <span class="conv-only"><label class="f">정답과 해설 PDF<input type="file" id="f-key" accept="application/pdf"></label><button id="b-aikey" disabled title="글자가 없는(그림으로 된) 해설 PDF를 AI가 읽어 정답·풀이를 문제에 넣습니다(API 키 필요)">AI로 해설 읽기</button></span>
+  <span class="conv-only"><label class="f">정답과 해설 PDF<input type="file" id="f-key" accept="application/pdf,.tex,text/x-tex"></label><button id="b-aikey" disabled title="글자가 없는(그림으로 된) 해설 PDF를 AI가 읽어 정답·풀이를 문제에 넣습니다(API 키 필요)">AI로 해설 읽기</button></span>
   <span class="conv-only"><label class="f">과목<select id="s-subj"></select></label></span>
   <span class="conv-only"><label class="f" title="교과서는 비워 두세요(출판사+과목, 예: 미래엔 공통수학1 으로 자동 정해집니다). 시중교재는 책 이름(예: 쎈 공통수학1), 시험지·학습지는 시험 이름(예: 26 광남중 2-2 중간). 시험지는 학교 이름으로 폴더가 나뉩니다">교재·시험 이름<input id="s-book" size="16" placeholder="비워 두면 출판사+과목"></label></span>
   <span class="sp"></span>
@@ -6071,6 +6071,7 @@ async function readAnswerKey(doc) {
 $('#f-key').addEventListener('change', async e => {
   const f = e.target.files[0]; if (!f) return;
   if (!state.items.length) { alert('문제 PDF를 먼저 열어 주세요.'); e.target.value = ''; return; }
+  if (/\.tex$/i.test(f.name)) { e.target.value = ''; return texKeyImport(await f.text(), f.name); }
   const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await f.arrayBuffer()), cMapUrl: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/cmaps/', cMapPacked: true, standardFontDataUrl: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/standard_fonts/', disableFontFace: true }).promise;
   keyDoc = { doc, name: f.name, pages: {} }; $('#b-aikey').disabled = false;
   /* 글자가 없는(그림으로 된) 해설 PDF: 직접 못 읽으니 AI로 읽기를 권함 */
@@ -6084,6 +6085,90 @@ $('#f-key').addEventListener('change', async e => {
   renderList(); renderEditor(); save();
   alert(`해설 ${n.linked}개를 문제에 연결했습니다.` + (n.kept ? `\n직접 고친 해설 ${n.kept}개는 그대로 두었습니다.` : '') + (n.missing ? `\n이 PDF의 문제와 짝이 없는 해설 ${n.missing}개는 건너뛰었습니다.` : ''));
 });
+/* ── 정답·풀이 .tex(LaTeX 원본): \prob{번호} … \ans{정답} 묶음을 번호로 문제에 넣음 ──
+   \subsection* 의 '본책 a~b쪽'으로 쪽 범위를 확인, \alt = 다른 풀이, \focusbox{제목}{내용}, \strat{전략}.
+   줄 바꿈 \\ → 줄, \item[(1)] → ⑴, 가운데 식(\[…\], align*, aligned) → {들여} 식 줄. 넣어도 검수 완료는 표시하지 않음 */
+const TEX_CIRC = '⑴⑵⑶⑷⑸⑹⑺⑻⑼⑽⑾⑿⒀⒁⒂⒃⒄⒅⒆⒇';
+function texArg(s, i) {   // s[i] 가 '{' 일 때 짝 '}' 까지 → [안쪽, 다음 위치]
+  let d = 0;
+  for (let k = i; k < s.length; k++) { if (s[k] === '\\') { k++; continue; } if (s[k] === '{') d++; else if (s[k] === '}' && --d === 0) return [s.slice(i + 1, k), k + 1]; }
+  return [s.slice(i + 1), s.length];
+}
+/* \cmd{…}(인자 n개)를 fn(인자들)로 바꿈 */
+function texCmd(s, name, n, fn) {
+  let out = '', i = 0; const re = new RegExp('\\\\' + name + '(?![A-Za-z])', 'g'); let m;
+  while ((m = re.exec(s))) {
+    let j = m.index + m[0].length; const args = [];
+    for (let a = 0; a < n; a++) { while (/\s/.test(s[j] || '')) j++; if (s[j] !== '{') break; const [v, nx] = texArg(s, j); args.push(v); j = nx; }
+    out += s.slice(i, m.index) + fn(...args); i = j; re.lastIndex = j;
+  }
+  return out + s.slice(i);
+}
+const texRows = body => body.split(/\\\\(?:\[[^\]]*\])?/).map(r => r.replace(/(^|[^\\])&/g, '$1').replace(/\\(?:intertext|text)\{\s*\}/g, '').trim()).filter(Boolean);
+function texMath(m) {
+  for (let k = 0; k < 6 && /\\begin\{array\}\{[^{}]*@\{/.test(m); k++) m = m.replace(/(\\begin\{array\}\{[^{}]*?)@\{[^{}]*\}/g, '$1');   // 표 칸 사이 간격(@{…})은 화면 수식이 못 그림
+  return m.replace(/\\dfrac/g, '\\frac').replace(/\\tfrac/g, '\\frac').replace(/\\cline\{[^}]*\}/g, '\\hline ').replace(/\\multicolumn\{\d+\}\{[^}]*\}\{([^}]*)\}/g, '$1').replace(/\\big\b/g, '').replace(/\s+/g, ' ').trim();
+}
+function texToText(src) {
+  let s = src.replace(/(^|[^\\])%.*$/gm, '$1');
+  s = texCmd(s, 'focusbox', 2, (t, b) => `\n[${(t || '해설 Focus').replace(/\\[a-z]+\s*/gi, '').trim()}] ${b}\n`);
+  s = texCmd(s, 'strat', 1, x => `[전략] ${x}\n`);
+  s = s.replace(/\\alt(?![A-Za-z])/g, '\n[다른 풀이] ');
+  /* 가운데 식: 줄마다 {들여}$식$ */
+  const disp = rows => '\n' + rows.map(r => `{들여}$${texMath(r)}$`).join('\n') + '\n';
+  s = s.replace(/\\begin\{(align\*?|gather\*?|equation\*?)\}([\s\S]*?)\\end\{\1\}/g, (_, e, b) => disp(texRows(b)));
+  s = s.replace(/\\\[([\s\S]*?)\\\]/g, (_, b) => disp(texRows(b)));
+  /* 글 속 aligned: 첫 줄은 그 자리, 나머지는 {들여} 줄 */
+  s = s.replace(/\$\s*\\begin\{aligned\}(?:\[[a-z]\])?([\s\S]*?)\\end\{aligned\}\s*\$/g, (_, b) => { const r = texRows(b); return `$${texMath(r[0] || '')}$` + (r.length > 1 ? '\n' + r.slice(1).map(x => `{들여}$${texMath(x)}$`).join('\n') : ''); });
+  /* 표(나눗셈·조립제법)는 식 한 줄 그대로 */
+  s = s.replace(/\$\s*(\\begin\{array\}[\s\S]*?\\end\{array\})\s*\$/g, (_, b) => `\n{들여}$${texMath(b)}$\n`);
+  /* 나머지: $…$ 밖의 글만 다듬음 */
+  const parts = s.split(/(\$[^$]*\$)/);
+  s = parts.map((t, k) => {
+    if (k % 2) return '$' + texMath(t.slice(1, -1)) + '$';
+    t = t.replace(/\\item\s*\[\((\d{1,2})\)\]/g, (_, d) => '\n' + (TEX_CIRC[+d - 1] || `(${d})`) + ' ').replace(/\\item\s*\[([^\]]*)\]/g, '\n$1 ').replace(/\\item\b/g, '\n');
+    t = t.replace(/\\(begin|end)\{(enumerate|itemize|center|flushleft)\}/g, '\n');
+    t = t.replace(/(^|[\s\]])\((\d{1,2})\)(?=\s)/g, (_, pre, d) => pre + (TEX_CIRC[+d - 1] || `(${d})`));   // (1) → ⑴
+    t = texCmd(t, 'phantom', 1, () => '');
+    t = texCmd(t, 'textbf', 1, x => x); t = texCmd(t, 'text', 1, x => x); t = texCmd(t, 'emph', 1, x => x);
+    t = t.replace(/\\\\(\[[^\]]*\])?/g, '\n').replace(/\\(quad|qquad)\b/g, ' ').replace(/\\(hfill|noindent|small|normalfont|large|bfseries|centering)\b/g, ' ').replace(/\\par\b/g, '\n')
+      .replace(/\\vspace\*?\{[^}]*\}/g, ' ').replace(/\\textasciitilde\b\{?\}?/g, '~').replace(/\\[,;: ]/g, ' ').replace(/~/g, ' ').replace(/\\%/g, '%');
+    return t;
+  }).join('');
+  return s.split('\n').map(l => l.replace(/[ \t]+/g, ' ').trim()).filter(Boolean).join('\n');
+}
+function texKeyEntries(tex) {
+  const body = (/\\begin\{document\}([\s\S]*?)(\\end\{document\}|$)/.exec(tex) || [, tex])[1];
+  const out = []; let from = null, to = null;
+  const re = /\\subsection\*?\{([\s\S]*?)\}\s*(?=\n)|\\prob\{(\d+)\}/g; let m, cur = null, last = 0;
+  const flush = end => { if (!cur) return; let blk = body.slice(cur.at, end).replace(/\\(sub)?section\*?\{[\s\S]*$/, ''); let ans = ''; blk = texCmd(blk, 'ans', 1, x => { ans = x; return '\n'; }); out.push({ num: cur.num, from: cur.from, to: cur.to, 정답: texToText(ans).replace(/\n+/g, ' '), 해설: texToText(blk) }); cur = null; };
+  while ((m = re.exec(body))) {
+    if (m[1] != null) { flush(m.index); const r = /본책\s*(\d+)\s*(?:\\textasciitilde\s*\{?\}?|~|〜|-)\s*(\d+)\s*쪽/.exec(m[1]); if (r) { from = +r[1]; to = +r[2]; } continue; }
+    flush(m.index); cur = { num: m[2], from, to, at: m.index + m[0].length };
+  }
+  flush(body.length);
+  return out;
+}
+async function texKeyImport(tex, name) {
+  const entries = texKeyEntries(tex);
+  if (!entries.length) return alert(`${name}에서 \\prob{번호} 풀이를 찾지 못했습니다.`);
+  const EX = /^(필수|발전|예제|함께)$/;
+  const match = en => state.items.find(x => !EX.test(x.kind) && String(x.num || '').replace(/^0+(?=\d)/, '') === en.num && (!x.page || en.from == null || (+x.page >= en.from - 1 && +x.page <= en.to + 1)));
+  const pairs = entries.map(en => [en, match(en)]).filter(p => p[1]);
+  if (!pairs.length) return alert(`${name}의 풀이 ${entries.length}개(${entries[0].num}~${entries[entries.length - 1].num}번) 중 지금 목록의 문제와 번호가 맞는 것이 없습니다.\n문제 PDF에서 문제를 먼저 찾았는지, 번호가 맞는지 확인해 주세요.`);
+  const has = pairs.filter(([, it]) => String(it.answer || '').trim() || String(it.sol || '').trim()).length;
+  const over = has ? confirm(`정답·해설이 이미 들어 있는 문제가 ${has}개 있습니다.\n\n확인: 새로 읽은 것으로 바꿈\n취소: 이미 있는 것은 그대로 두고 빈 칸만 채움`) : true;
+  let n = 0;
+  for (const [en, it] of pairs) {
+    let did = false;
+    if (en.정답 && (over || !String(it.answer || '').trim())) { it.answer = en.정답; did = true; }
+    if (en.해설 && (over || !String(it.sol || '').trim())) { it.sol = en.해설; it.solKey = en.해설; it.solEdited = false; did = true; }
+    if (/\\begin\{array\}/.test(en.해설)) it.aiNote = (it.aiNote && !/나눗셈·조립제법 표/.test(it.aiNote) ? it.aiNote + ' / ' : '') + '해설의 나눗셈·조립제법 표는 원본과 모양이 다를 수 있음';
+    if (did) { it.savedAt = null; it.done = false; n++; }
+  }
+  renderList(); renderEditor(); save();
+  alert(`${name}: 풀이 ${entries.length}개 중 문제 ${n}개에 정답·해설을 넣었습니다(지금 목록에 없는 번호 ${entries.length - pairs.length}개는 건너뜀).\n\n아직 검수하지 않은 내용이라 "검수 완료"는 표시하지 않았습니다. "카드로 모아 보기"의 "검수 전"에서 원본 해설과 비교해 주세요.`);
+}
 /* ── AI로 해설 읽기: 글자가 그림으로 된 해설 PDF(개념원리 등) ── */
 async function keyTextless(doc) {
   const ns = [...new Set([2, Math.ceil(doc.numPages / 2), doc.numPages - 1].filter(n => n >= 1 && n <= doc.numPages))];
