@@ -3892,9 +3892,9 @@ function decode(c) {
   if (/^NPYP/.test(f) && (ch === '%' || ch === '+')) return { m: ch === '%' ? '\\%' : '+' };
   if (/^NP(YP|YK|YB)/.test(f)) return { m: SYM[ch] ?? ch };
   /* 근호 글꼴: j 근호, k 덮개 끝, ! @ # $ % 는 조건 이름표 (ⅰ)~(ⅴ) */
-  if (/^NPRUT/.test(f)) { const t = { '!': '(ⅰ)', '@': '(ⅱ)', '#': '(ⅲ)', '$': '(ⅳ)', '%': '(ⅴ)' }[ch]; return t ? { t } : { m: ch === 'j' ? '√' : ch === 'k' ? '⟩' : '' }; }
+  if (/^NPRUT/.test(f)) { const t = { '!': '(ⅰ)', '@': '(ⅱ)', '#': '(ⅲ)', '$': '(ⅳ)', '%': '(ⅴ)' }[ch]; return t ? { t } : { m: 'j1qr'.includes(ch) ? '√' : 'kl3wye'.includes(ch) ? '⟩' : '' }; }   // j·1·q·r 근호(키 큰 근호 포함), k·l·3·w·y·e 덮개 끝
   /* 작은 기울임 글꼴: 위첨자인지 아래첨자인지는 줄 높이를 보고 extractText에서 정함 */
-  if (/^NPB?ISHS/.test(f)) return { m: SUP[ch] ?? ({ _: '-', '"': '+' }[ch] ?? ch.toLowerCase()), ss: true };
+  if (/^NPB?ISHS/.test(f)) return { m: SUP[ch] ?? ({ _: '-', '"': '+' }[ch] ?? ch.toLowerCase()), ss: true, up: !!SUP[ch] || /[_"A-Z]/.test(ch) };   // 윗글자(!@#…, _ ", 대문자)는 위첨자, 숫자·소문자는 아래첨자
   if (/^NPISHD/.test(f)) return { m: '^' + ch, sup: true };
   if (/^NPSUN/.test(f)) return { m: { h: '⇐', j: '═', k: '⇒', '2': '─', '!': '→', Z: '‾', X: '‾' }[ch] ?? '' };   // Z·X 는 선분 위 줄(AP̄=k, CA'̄)
   if (/^NPSUS/.test(f)) return { t: { d: '○', s: '△', f: '□' }[ch] ?? ch };
@@ -3983,6 +3983,7 @@ function tidyMath(m) {
   m = m.replace(/~(cm|mm|km|m|kg|g|mL|L)(?![A-Za-z])/g, '~\\mathrm{$1}').replace(/^~+|~+$/g, '');
   m = m.replace(/(\^[0-9A-Za-z+-])+/g, s => '^{' + s.replace(/\^/g, '') + '}').replace(/(_[0-9A-Za-z+-])+/g, s => '_{' + s.replace(/_/g, '') + '}');
   // √ … ⟩ 는 근호 덮개 끝. 끝 표시가 없으면 바로 뒤 한 덩어리만 근호 안으로
+  m = m.replace(/⟩(?=[^√]*⟩)/g, '');   // 덮개가 여러 조각이면 마지막 조각이 끝
   m = m.replace(/√([^√⟩]*?)⟩/g, (s, a) => '\\sqrt{' + a.trim() + '}');
   m = m.replace(/√\s*(\d+|[A-Za-z]+)/g, '\\sqrt{$1}').replace(/[√⟩]/g, '');   // 덮개 끝 표시가 없으면 바로 뒤 숫자들 또는 글자들(√ab)
   return m.replace(/\s*,\s*/g, ', ').replace(/\s+/g, ' ').trim();
@@ -4031,7 +4032,7 @@ function extractText(P, box, skip = [], figs = [], opt = {}) {
     const L = lines[i];
     if (!L.cs.every(isM)) continue;
     const sz = L.cs[0].size, cen = (L.top + L.bot) / 2;
-    const near = [lines[i - 1], lines[i + 1]].filter(Boolean).filter(o => Math.abs((o.top + o.bot) / 2 - cen) < sz * 1.05)
+    const near = [lines[i - 1], lines[i + 1]].filter(Boolean).filter(o => Math.abs((o.top + o.bot) / 2 - cen) < sz * 1.2)
       .sort((a, b) => Math.abs((a.top + a.bot) / 2 - cen) - Math.abs((b.top + b.bot) / 2 - cen))[0];
     if (!near) continue;
     near.cs.push(...L.cs); near.top = Math.min(near.top, L.top); near.bot = Math.max(near.bot, L.bot);
@@ -4095,7 +4096,7 @@ function extractText(P, box, skip = [], figs = [], opt = {}) {
       const gap = prevEnd == null ? 0 : c.x - prevEnd, nearFrac = c.frac || prevFrac;
       if (c.ch !== ' ') { prevEnd = c.x + c.w; prevFrac = !!c.frac; }
       let d = c.frac ? { m: ` \\frac{${mathOf(c.frac[0])}}{${mathOf(c.frac[1])}} ` } : c.ch === ' ' ? null : decode(c);
-      if (d && d.ss) d = { m: (c.base < lineBase - c.size * 0.12 ? '^' : '_') + d.m };
+      if (d && d.ss) d = { m: (Math.abs(c.base - lineBase) > c.size * 0.12 ? (c.base < lineBase ? '^' : '_') : d.up ? '^' : '_') + d.m };   // 높이가 같게 놓인 PDF는 글자 코드로
       /* EH 글꼴은 위·아래첨자를 작은 글자로 올리거나 내려서 씀 */
       if (d && d.eh && d.m && c.size < lineSize * 0.85) { if (c.base < lineBase - c.size * 0.3) d = { m: '^' + d.m }; else if (c.base > lineBase + c.size * 0.2) d = { m: '_' + d.m }; }
       if (!d) { parts.push({ sp: true }); continue; }
@@ -4641,6 +4642,19 @@ async function analyze(from = 1, to = pdf.numPages) {
   autoUnits(fresh);
   sortItems();
 }
+/* 문제와 정답과 해설이 한 PDF에 있으면(비상 수업 활용 문제북: 131쪽~ 정답과 해설) 찾은 문제에 바로 연결할지 물음 */
+async function inPdfKey(from, to) {
+  if (state.kind !== '교사용 평가자료' || pdf.numPages <= 20) return;
+  if (!state.items.some(x => x.pdfPage >= from && x.pdfPage <= to && !String(x.sol || '').trim())) return;
+  $('#pginfo').textContent = '정답과 해설 쪽 찾는 중…';
+  const start = await keyStartPage(pdf);
+  if (start <= 1 || from >= start) { $('#pginfo').textContent = ''; return; }
+  if (!confirm(`이 PDF의 ${start}~${pdf.numPages}장이 정답과 해설입니다. 방금 찾은 문제에 정답·해설을 연결할까요?`)) { $('#pginfo').textContent = ''; return; }
+  $('#pginfo').textContent = `정답과 해설 읽는 중… (${start}~${pdf.numPages}장)`;
+  const n = linkAnswerKey(await readAnswerKey(pdf, start), true);
+  if (!keyDoc) { keyDoc = { doc: pdf, name: state.fileName, pages: {} }; $('#b-aikey').disabled = false; }
+  $('#pginfo').textContent = `정답·해설 ${n.linked}개를 문제에 연결했습니다.` + (n.kept ? ` (직접 고친 해설 ${n.kept}개는 그대로)` : '');
+}
 const AUTO_PAGES = 30;   // 이보다 긴 PDF는 장 범위를 골라 나눠서 찾음
 $('#b-find').onclick = async () => {
   if (!pdf) return alert('PDF를 먼저 열어 주세요.');
@@ -4648,6 +4662,7 @@ $('#b-find').onclick = async () => {
   const old = state.items.filter(x => x.pdfPage >= from && x.pdfPage <= to);
   if (old.some(x => x.done || x.edited) && !confirm(`${from}~${to}장에 검수하거나 고친 문제가 있습니다. 새로 찾으면 그 문제들이 바뀝니다. 계속할까요?`)) return;
   await analyze(from, to);
+  await inPdfKey(from, to);
   renderList();
   const first = state.items.find(x => x.pdfPage >= from);
   if (first) select(first.id); else { await showPage(from); renderEditor(); }
@@ -6081,9 +6096,16 @@ $('#hx-go').onclick = async () => {
    · 해설 시작: 단 왼쪽 끝의 두 자리 번호(01~) 또는 '문제 N'·'예제 N'
    단 위쪽에 번호 없이 이어지는 줄은 앞 해설의 계속 */
 const SEC_HEAD = /^(생각|넓히기|키우기|탐구|융합|창의|개념|함께|스스로|활동|수행|프로젝트|읽기|놀이)$/;
-async function readAnswerKey(doc) {
+/* 문제와 정답이 한 PDF에 있는 책(비상 수업 활용 문제북 131쪽~): 뒤에서부터 꼬리말에 '정답'이 있는 쪽을 세어 그 첫 쪽부터 읽음 */
+async function keyStartPage(doc, cache = {}) {
+  if (doc.numPages <= 20) return 1;
+  let n = doc.numPages;
+  while (n > 1 && /정답/.test((await readPage(n - 1, doc, cache)).foot || '')) n--;
+  return /정답/.test((await readPage(doc.numPages, doc, cache)).foot || '') ? n : 1;
+}
+async function readAnswerKey(doc, from) {
   const cache = {}, entries = []; let sec = null, cur = null;
-  for (let n = 1; n <= doc.numPages; n++) {
+  for (let n = from || await keyStartPage(doc, cache); n <= doc.numPages; n++) {
     const P = await readPage(n, doc, cache), W = words(P.chars);
     P.twoCol = true;
     const ncol = P.w > 1000 ? 4 : 2, cw = P.w / ncol;
@@ -6144,6 +6166,9 @@ async function readAnswerKey(doc) {
       }
     }
   }
+  /* 'NN쪽' 하나만 적힌 구역(비상 문제북 중단원·대단원 평가: 70쪽 띠 아래 01~22번이 70~73쪽 문제)은 다음 구역 쪽 앞까지로 넓힘 */
+  const starts = [...new Set(entries.map(e => e.from).filter(f => f != null))].sort((a, b) => a - b);
+  for (const e of entries) if (e.from != null && e.to === e.from) { const nx = starts.find(f => f > e.from); e.to = nx ? Math.max(e.from, nx - 1) : e.from + 5; }   // 마지막 구역은 5쪽까지
   return entries;
 }
 $('#f-key').addEventListener('change', async e => {
