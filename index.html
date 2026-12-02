@@ -4546,7 +4546,10 @@ function sortItems() { state.items.sort((a, b) => (a.hwpx || b.hwpx ? (a.hwpx ? 
 const GN_KINDS = ['익히기', '필수', '발전', '확인', 'STEP1', 'STEP2', '실력UP'];
 function isGN(P) {
   if (/개념원리/.test(`${state.pub || ''} ${state.book || ''}`)) return true;
-  return P.chars.some(c => /DINPro-Bold/.test(c.font) && c.size >= 14 && c.size < 17) && P.chars.some(c => /YDVYGO/.test(c.font)) && !P.chars.some(c => /^(문제|예제)$/.test(c.ch));
+  /* 비상 문제북(교사용 평가자료)도 번호가 DINPro-Bold 라 자료 종류로 먼저 가림. 개념원리는 BT 수식 글꼴·쪽 번호 CenturyGothic */
+  if (state.kind === '교사용 평가자료') return false;
+  if (P.chars.some(c => /^BTsusic/.test(c.font))) return true;   // 개념원리 수식 글꼴
+  return P.chars.some(c => /CenturyGothic/.test(c.font)) && P.chars.some(c => /DINPro-Bold/.test(c.font) && c.size >= 14 && c.size < 17) && P.chars.some(c => /YDVYGO/.test(c.font)) && !P.chars.some(c => /^(문제|예제)$/.test(c.ch));
 }
 async function gnProbe(P) {
   if (P._probe) return P._probe;
