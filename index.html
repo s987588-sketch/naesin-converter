@@ -3885,17 +3885,21 @@ function decode(c) {
     if (ch === '\\') return { m: '×' };
     return { m: ch };
   }
+  /* 비상 문제북 글자 모음으로 확인: 기호 글꼴의 a b p 는 α β π, NPYP 의 % 는 퍼센트, + 는 더하기(△ABH+△ACH) */
+  if (/^NP(YP|YB)/.test(f) && 'abp'.includes(ch)) return { m: { a: '\\alpha ', b: '\\beta ', p: '\\pi ' }[ch] };
+  if (/^NPYP/.test(f) && (ch === '%' || ch === '+')) return { m: ch === '%' ? '\\%' : '+' };
   if (/^NP(YP|YK|YB)/.test(f)) return { m: SYM[ch] ?? ch };
-  if (/^NPRUT/.test(f)) return { m: ch === 'j' ? '√' : ch === 'k' ? '⟩' : '' };
+  /* 근호 글꼴: j 근호, k 덮개 끝, ! @ # $ % 는 조건 이름표 (ⅰ)~(ⅴ) */
+  if (/^NPRUT/.test(f)) { const t = { '!': '(ⅰ)', '@': '(ⅱ)', '#': '(ⅲ)', '$': '(ⅳ)', '%': '(ⅴ)' }[ch]; return t ? { t } : { m: ch === 'j' ? '√' : ch === 'k' ? '⟩' : '' }; }
   /* 작은 기울임 글꼴: 위첨자인지 아래첨자인지는 줄 높이를 보고 extractText에서 정함 */
-  if (/^NPISHS/.test(f)) return { m: SUP[ch] ?? ({ _: '-', '"': '+' }[ch] ?? ch.toLowerCase()), ss: true };
+  if (/^NPB?ISHS/.test(f)) return { m: SUP[ch] ?? ({ _: '-', '"': '+' }[ch] ?? ch.toLowerCase()), ss: true };
   if (/^NPISHD/.test(f)) return { m: '^' + ch, sup: true };
-  if (/^NPSUN/.test(f)) return { m: { h: '⇐', j: '═', k: '⇒', '2': '─', '!': '→', Z: '⊥' }[ch] ?? '' };
+  if (/^NPSUN/.test(f)) return { m: { h: '⇐', j: '═', k: '⇒', '2': '─', '!': '→', Z: '‾', X: '‾' }[ch] ?? '' };   // Z·X 는 선분 위 줄(AP̄=k, CA'̄)
   if (/^NPSUS/.test(f)) return { t: { d: '○', s: '△', f: '□' }[ch] ?? ch };
   if (/^NPBUN/.test(f)) return { m: { '[': '(', ']': ')', '-': '\\{' }[ch] ?? '' };
   if (/^NPINTE/.test(f)) return SUP[ch] ? { m: '^' + SUP[ch], sup: true } : { m: ch };
   /* 바로 선 글자: 대문자(점·선분 이름)는 수식의 rm, 나머지(사람 이름 등)는 그냥 글자 */
-  if (/^NPPE/.test(f)) return ch === '~' ? { m: '∼' } : /[A-Z]/.test(ch) ? { m: ch, rm: true } : { t: ch };
+  if (/^NP[PB]E/.test(f)) return ch === '~' ? { m: '∼' } : ch === '\\' ? { m: '×' } : /[A-Z]/.test(ch) ? { m: ch, rm: true } : { t: { '{': '(', '}': ')' }[ch] ?? ch };   // 바로 선 글꼴의 { } 는 괄호(B(5, 2))
   if (/^NP/.test(f)) return { m: ch };
   /* 천재 그림 속 글자(ASusic 글꼴)는 버림, 사용자 영역 □ 글자는 네모로 */
   if (/^ASusic/.test(f)) return { m: '' };
@@ -4071,7 +4075,7 @@ function extractText(P, box, skip = [], figs = [], opt = {}) {
   const outLines = lines.map(L => {
     const cs2 = fracs(L.cs.sort((a, b) => a.x - b.x));
     const endSpace = cs2.length && cs2[cs2.length - 1].ch === ' ';
-    const bases = cs2.filter(c => c.ch.trim() && !/^NP(ISHS|ISHD)/.test(c.font)).map(c => c.base).sort((a, b) => a - b), lineBase = bases[bases.length >> 1] ?? 0;
+    const bases = cs2.filter(c => c.ch.trim() && !/^NPB?(ISHS|ISHD)/.test(c.font)).map(c => c.base).sort((a, b) => a - b), lineBase = bases[bases.length >> 1] ?? 0;
     const sizes = cs2.filter(c => c.ch.trim()).map(c => c.size).sort((a, b) => a - b), lineSize = sizes[sizes.length >> 1] ?? 10;
     const parts = []; let prevEnd = null, prevFrac = false;
     /* 근호 덮개 길이로 근호 안 글자를 정함: 덮개 끝 앞의 마지막 글자 뒤에 ⟩(덮개 끝) */
