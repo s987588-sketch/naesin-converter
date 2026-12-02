@@ -3833,6 +3833,47 @@ function hyEq(ch) {
   if (cp >= 0xE034 && cp <= 0xE03C) return String(cp - 0xE033);
   return { 0xE03D: '0', 0xE044: '(', 0xE045: ')', 0xE046: '-', 0xE047: '=', 0xE048: '+', 0xE06D: '─', 0xE09D: '\\alpha ' }[cp];
 }
+/* 개념원리 분수 글꼴: 분자 숫자 Չ…(U+0549부터 11칸마다 0~9), 분모 숫자 ᙤ…(U+1664부터 11칸마다 0~9),
+   분자 글자 Ӛ…(대문자 U+04D9~, 소문자 U+04F9~, ׹… U+05F9~), 분모 글자 ߹…(U+07F9~ a~z), 분수선 / ބ ڂ ւ ք */
+const BUN_BAR = /[\/ބڂւք]/;
+function bunsuSide(ch) {
+  const cp = ch.codePointAt(0);
+  if ((cp >= 0x0549 && cp <= 0x0570) || (cp >= 0x04D9 && cp <= 0x0512) || (cp >= 0x05F9 && cp <= 0x0612)) return 'n';
+  if ((cp >= 0x1664 && cp <= 0x168F) || (cp >= 0x07F9 && cp <= 0x0812) || (cp >= 0x1714 && cp <= 0x1716)) return 'd';
+  return null;
+}
+function bunsuCh(ch) {
+  const cp = ch.codePointAt(0);
+  if (BUN_BAR.test(ch)) return '/';
+  if (ch === ';' || ch === ':') return '';
+  const dig = (b, e) => cp >= b && cp <= e && (cp - b) % 11 < 10 ? String((cp - b) % 11) : null;
+  const d = dig(0x0549, 0x0570) ?? dig(0x1664, 0x168F); if (d != null) return d;
+  if (cp >= 0x04D9 && cp <= 0x04F2) return String.fromCharCode(65 + cp - 0x04D9);
+  if (cp >= 0x04F9 && cp <= 0x0512) return String.fromCharCode(97 + cp - 0x04F9);
+  if (cp >= 0x05F9 && cp <= 0x0612) return String.fromCharCode(97 + cp - 0x05F9);
+  if (cp >= 0x07F9 && cp <= 0x0812) return String.fromCharCode(97 + cp - 0x07F9);
+  if (cp >= 0x1714 && cp <= 0x1716) return 'abc'[cp - 0x1714];
+  return ch;
+}
+/* 같은 자리에 겹쳐 놓인 분수 글꼴 글자 묶음 → 분수 하나(분수선 앞 = 분자, 뒤 = 분모, 분자·분모 전용 코드는 그쪽으로) */
+function bunsuFracs(cs) {
+  for (let i = 0; i < cs.length; i++) {
+    const s = cs[i]; if (!/bunsu/i.test(s.font) || !s.ch.trim()) continue;
+    const g = [s]; let x1 = s.x + s.w;
+    for (let j = i + 1; j < cs.length; j++) {
+      const c = cs[j];
+      if (!/bunsu/i.test(c.font) || !c.ch.trim() || Math.abs(c.base - s.base) > 0.6 || c.x < s.x - 0.6 || c.x > x1 - 0.6) break;
+      g.push(c); x1 = Math.max(x1, c.x + c.w);
+    }
+    const bi = g.findIndex(c => BUN_BAR.test(c.ch));
+    if (bi < 0) continue;
+    const side = (c, k) => bunsuSide(c.ch) || (k < bi ? 'n' : 'd');
+    const num = g.filter((c, k) => !BUN_BAR.test(c.ch) && bunsuCh(c.ch) && side(c, k) === 'n'), den = g.filter((c, k) => !BUN_BAR.test(c.ch) && bunsuCh(c.ch) && side(c, k) === 'd');
+    if (!num.length || !den.length) continue;
+    cs.splice(i, g.length, { ch: '', font: '', size: s.size, x: s.x, w: x1 - s.x, base: s.base, top: s.top, bot: s.bot, frac: [num, den] });
+  }
+  return cs;
+}
 function decode(c) {
   const f = c.font, ch = c.ch;
   const fix = RULES.syms[f + '|' + ch];
@@ -3865,16 +3906,41 @@ function decode(c) {
   if (ch === '′' || ch === '″') return { m: ch === '′' ? "'" : "''" };
   if (/^DXN/.test(f) && /[△∠]/.test(ch)) return { m: ch };
   if (ch === '\u0008') return { t: '' };
-  /* 개념원리(BT 수식 글꼴): 글자 그대로가 수식. ^ 뒤 숫자는 위첨자, ᑂ… 는 아래첨자(₀~₉, ᑌ…는 a~z),
-     BTsusich-Regular 의 \ 는 ×, BTperiod 의 c 는 ⋯, BTsign 의 L 은 ≠ */
-  if (/^BT/.test(f)) {
-    if (/^BTperiod/.test(f)) return { m: ch === 'c' ? '⋯' : ch };
-    if (/^BTsign/.test(f)) return { m: { L: '≠' }[ch] ?? ch };
-    if (/^BTsusich-safe-input-Regular/.test(f) && ch === '\\') return { m: '×' };
-    const cp = ch.codePointAt(0);
-    if (cp >= 0x1442 && cp <= 0x144B) return { m: '_' + (cp - 0x1442) };
-    if (cp >= 0x144C && cp <= 0x1465) return { m: '_' + String.fromCharCode(97 + cp - 0x144C) };
-    return { m: ch };
+  /* 개념원리(BT 수식 글꼴): 책 전체 글자 모음(수식 글자 모으기)으로 만든 대응표.
+     굵은 글꼴(bold·bolditalic)은 코드가 한 칸씩 밀려 있음(o=1).
+     위첨자 ᐖ…: 숫자 0~9 → a~z, 아래첨자 ᑂ…: 숫자 0~9 → a~z, 그리스 Ǣ…: α β γ δ, Ǳ π, ǹ ω, ᓈ ≠.
+     분수 글꼴(bunsu): 한 분수의 글자들이 같은 자리에 겹쳐 있고 분자 / 분모 순서(extractText의 bunsuFracs가 \frac 으로 묶음) */
+  if (/^BT/i.test(f)) {
+    const cp = ch.codePointAt(0), o = /bold/i.test(f) ? 1 : 0;
+    if (cp === 0x0E && o) return { m: '-' };
+    if (cp < 0x20) return { m: '' };
+    if (/bunsu/i.test(f)) return { m: bunsuCh(ch) };
+    if (/^BTperiod/.test(f)) return { m: { c: '⋯', C: '⋯', '`': '⋯', m: '°' }[ch] ?? ch };
+    if (/^BTsign/.test(f)) return { m: { L: '≠', z: '±', y: '∓' }[ch] ?? ch };
+    if (/^BTroot/.test(f)) return { m: '√' };
+    /* 화살표 조각: L N O → ⟺, 4 는 선분 위 줄(PH 위 줄의 끝), 나머지(그림 속 화살표)는 버림 */
+    if (/^BTarrow/.test(f)) return { m: { L: '⇐', N: '═', O: '⇒', '4': '‾' }[ch] ?? '' };
+    if (/^BTparen/.test(f)) return { m: { '1': '(', '5': '(', '7': '(', '2': ')', '6': ')', '8': ')', c: '\\{', e: '\\{', g: '\\{' }[ch] ?? '' };
+    if (/^BTsymbol/.test(f)) { const t = { '“': '(ⅰ)', '”': '(ⅱ)', '〔': '(ⅲ)', '〕': '(ⅳ)' }[ch]; return t ? { t } : { m: { a: '\\alpha ', b: '\\beta ', r: '\\gamma ', '[': '∴', ']': '∵' }[ch] ?? ch }; }
+    /* 보통 글꼴: \ 는 ×, 보이는 중괄호 { } 는 \{ \}, « 는 ∵. 굵은 글꼴의 Y 는 x(머리말 'x−α로 나누는 경우'), 0E 는 − */
+    if (ch === '\\') return { m: '×' };
+    if (ch === '{' || ch === '}') return { m: '\\' + ch };
+    if (ch === '«') return { m: '∵' };
+    if (o && ch === 'Y') return { m: 'x' };
+    const at = (b, n) => cp >= b + o && cp < b + o + n ? cp - b - o : -1;
+    let k;
+    if ((k = at(0x1416, 10)) >= 0) return { m: '^' + k };
+    if ((k = at(0x1420, 26)) >= 0) return { m: '^' + String.fromCharCode(97 + k) };
+    if (cp === 0x143E + o) return { m: '^+' };
+    if ((k = at(0x1442, 10)) >= 0) return { m: '_' + k };
+    if ((k = at(0x144C, 26)) >= 0) return { m: '_' + String.fromCharCode(97 + k) };
+    if (cp === 0x146B + o) return { m: '_-' };
+    if ((k = at(0x01E2, 4)) >= 0) return { m: ['\\alpha ', '\\beta ', '\\gamma ', '\\delta '][k] };
+    if (cp === 0x01F1 + o) return { m: '\\pi ' };
+    if (cp === 0x01F9 + o) return { m: '\\omega ' };
+    if (cp === 0x14C8 + o) return { m: '≠' };
+    if (cp === 0x14AC + o) return { m: '≥' };
+    return { m: ch, eh: true };   // 작게 올려 쓴 숫자(x⁶⁰)는 EH처럼 크기·높이로 위첨자
   }
   /* 미래엔 등 EH 수식 글꼴. 문자 코드가 없는 KSC 글꼴(그림 속 글자)은 버림 */
   if (/^EH/.test(f)) {
@@ -3903,9 +3969,11 @@ function decode(c) {
   return { t: ch };
 }
 function tidyMath(m) {
+  /* 개념원리 글꼴의 이음 글자: alpha → α, pai → π, not= → ≠, _> → ≥, _< → ≤ */
+  m = m.replace(/(?<!\\)(alpha|beta|gamma|delta|omega)/g, w => '\\' + w + ' ').replace(/(?<!\\)pai/g, '\\pi ').replace(/not=/g, '≠').replace(/_>/g, '≥').replace(/_</g, '≤');
   m = m.replace(/⇐═*⇒/g, '⇔').replace(/═+⇒/g, '⇒').replace(/─*→[─→]*/g, '→').replace(/[─═]/g, '');
   m = m.replace(/;(\d+)([!@#$%^&*()]+);/g, (s, d, n) => `\\frac{${[...n].map(c => SUP[c]).join('')}}{${d}}`);
-  m = m.replace(/\\mathrm\{([A-Z]+)\}‾/g, '\\overline{\\mathrm{$1}}').replace(/([A-Z]{1,2})‾/g, '\\overline{$1}').replace(/‾/g, '');
+  m = m.replace(/\\mathrm\{([A-Z]+)\}\s*‾/g, '\\overline{\\mathrm{$1}}').replace(/([A-Z]{1,2})\s*‾/g, '\\overline{$1}').replace(/‾/g, '');
   m = m.replace(/~(cm|mm|km|m|kg|g|mL|L)(?![A-Za-z])/g, '~\\mathrm{$1}').replace(/^~+|~+$/g, '');
   m = m.replace(/(\^[0-9A-Za-z+-])+/g, s => '^{' + s.replace(/\^/g, '') + '}').replace(/(_[0-9A-Za-z+-])+/g, s => '_{' + s.replace(/_/g, '') + '}');
   // √ … ⟩ 는 근호 덮개 끝. 끝 표시가 없으면 바로 뒤 한 덩어리만 근호 안으로
@@ -3916,7 +3984,7 @@ function tidyMath(m) {
 
 /* 읽기 애매한 글자: 수식 글꼴을 풀지 못해 원래 코드(Û, ¾, 사용자 영역 글자 등)가 그대로 남은 것.
    °±²³·×÷ 처럼 실제로 쓰는 기호는 뺌 */
-const ODD = /[\u0000-\u001f\u007f-\u00af\u00b4-\u00b6\u00b8-\u00d6\u00d8-\u00f6\u00f8-\u00ff\ue000-\uf8ff\ufffd]/;
+const ODD = /[\u0000-\u001f\u007f-\u00af\u00b4-\u00b6\u00b8-\u00d6\u00d8-\u00f6\u00f8-\u00ff\u0100-\u036f\u0400-\u10ff\u1200-\u1fff\ue000-\uf8ff\ufffd]/;
 /* 상자 안 글자 → "글자 $수식$ 글자" (줄 바꿈 유지) */
 function extractText(P, box, skip = [], figs = [], opt = {}) {
   const inFig = c => figs.some(r => c.x + c.w / 2 > r.x0 && c.x + c.w / 2 < r.x1 && (c.top + c.bot) / 2 > r.y0 && (c.top + c.bot) / 2 < r.y1);
@@ -3925,7 +3993,7 @@ function extractText(P, box, skip = [], figs = [], opt = {}) {
   const inBox = P.chars.filter(c => !sk.has(c) && !/^ASusic/.test(c.font) && (opt.hidden ? c.hid : !c.hid) && c.x + c.w / 2 > box.x0 && c.x + c.w / 2 < box.x1 && (c.top + c.bot) / 2 > box.y0 && (c.top + c.bot) / 2 < box.y1 && !inFig(c));
   /* 한 단짜리 본문 쪽의 작은 글씨(옆 날개 설명)는 뺌. 단, 큰 글자 바로 옆에 붙은 작은 수식 글자(위·아래첨자)는 살림 */
   const small = c => P.twoCol === false && c.size < 8 && c.ch.trim();
-  const cs = inBox.filter(c => !small(c) || (MATHFONT.test(c.font) && inBox.some(o => !small(o) && o.ch.trim() && Math.abs(o.base - c.base) < o.size && (Math.abs(o.x + o.w - c.x) < 3 || Math.abs(c.x + c.w - o.x) < 3))));
+  const cs = inBox.filter(c => !small(c) || ((MATHFONT.test(c.font) || /^BT/.test(c.font)) && inBox.some(o => !small(o) && o.ch.trim() && Math.abs(o.base - c.base) < o.size && (Math.abs(o.x + o.w - c.x) < 3 || Math.abs(c.x + c.w - o.x) < 3))));
   /* 그림 속 작은 수식 글자(이름표 A, B 등): 상자 글자보다 작고 바로 옆에 붙은 글자가 없으면 버림 */
   const szs = cs.filter(c => c.ch.trim()).map(c => c.size).sort((a, b) => a - b), boxSize = szs[szs.length >> 1] || 10;
   const touch = (c, o) => o !== c && o.ch.trim() && Math.abs(o.base - c.base) < Math.max(o.size, c.size) && (Math.abs(o.x + o.w - c.x) < 3 || Math.abs(c.x + c.w - o.x) < 3);
@@ -3942,6 +4010,7 @@ function extractText(P, box, skip = [], figs = [], opt = {}) {
     return { ...f, tab, title: /보기/.test(tab.map(c => c.ch).join('').replace(/\s/g, '')) ? '보기' : '상자' };
   }).filter(f => cs.some(c => c.ch.trim() && inFrame(c, f)) && cs.some(c => c.ch.trim() && !f.tab.includes(c) && !inFrame(c, f)));   // 문제 전체를 두른 틀은 빼고
   for (const f of frames) for (const c of f.tab) cs.splice(cs.indexOf(c), 1);
+  bunsuFracs(cs);
   const lines = [];
   for (const c of cs.sort((a, b) => a.base - b.base)) {
     const mid = (c.top + c.bot) / 2;
@@ -4532,7 +4601,7 @@ async function detectGN(P, carry) {
     const inBox = body.filter(c => c.x + c.w / 2 > xL && c.x + c.w / 2 < xR && c.top >= top - 2 && c.bot <= bottom + 2 && c.size >= 7);
     if (inBox.length) bottom = Math.min(bottom, Math.max(...inBox.map(c => c.bot)) + 6);
     const box = { x0: xL, y0: Math.max(0, top), x1: xR, y1: bottom };
-    const skip = [...w.chars, ...P.chars.filter(c => c.font === w.font && !c.ch.trim() && Math.abs(c.base - w.base) < 1 && c.x >= w.x0 - 1 && c.x <= w.x1 + w.size), ...P.chars.filter(c => c.size < 7 && c.x + c.w / 2 > xL && c.x + c.w / 2 < xR && c.base > top && c.base < bottom)];   // '정답 및 풀이 14쪽'·'교과서 기출' 같은 작은 글씨
+    const skip = [...w.chars, ...P.chars.filter(c => c.font === w.font && !c.ch.trim() && Math.abs(c.base - w.base) < 1 && c.x >= w.x0 - 1 && c.x <= w.x1 + w.size), ...P.chars.filter(c => c.size < 7 && !/^BT/.test(c.font) && c.x + c.w / 2 > xL && c.x + c.w / 2 < xR && c.base > top && c.base < bottom)];   // '정답 및 풀이 14쪽'·'교과서 기출' 같은 작은 글씨
     /* 필수·발전 예제의 제목(번호 오른쪽 큰 글씨, 예: 미정계수법)은 문제 글에서 빼고 태그로 */
     let title = '';
     if (m.t === 'ex') { const tc = P.chars.filter(c => Math.abs(c.base - w.base) < 6 && c.x > w.x1 && c.x < xR && c.size >= 10.5 && c.size < 14).sort((a, b) => a.x - b.x); title = tc.map(c => c.ch).join('').replace(/\s+/g, ' ').trim(); skip.push(...tc); }
