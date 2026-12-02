@@ -240,7 +240,7 @@ label:has(> input[type=checkbox]), label:has(> input[type=radio]) { display: inl
   <span class="conv-only"><label class="f" title="한글(HWPX) 교재 파일을 열면 글·수식·그림을 구조 그대로 읽어 문제·예제·마무리 문제를 만듭니다. 한글에서 '다른 이름으로 저장' → HWPX">HWPX<input type="file" id="f-hwpx" accept=".hwpx"></label></span>
   <span class="conv-only"><label class="f">찾을 장<span class="row" style="gap:4px;flex-wrap:nowrap"><input id="s-from" type="number" min="1" style="width:64px" aria-label="시작 장"> ~ <input id="s-to" type="number" min="1" style="width:64px" aria-label="끝 장"><button id="b-find">문제 찾기</button></span></label></span>
   <span class="conv-only"><button id="b-scanask" title="글자가 없는 스캔 문제(이미지 문제)의 사진을 문제은행 폴더의 _스캔 폴더에 올립니다. 그다음 Claude에게 &quot;스캔 올렸어&quot;라고 말하면 Claude가 글·수식으로 읽어 결과 파일을 만들어 둡니다">스캔 글 맡기기</button><button id="b-scanload" title="Claude가 _스캔 폴더에 만들어 둔 결과(결과.json)를 읽어 이미지 문제에 글·수식을 채웁니다">스캔 글 불러오기</button></span>
-  <span class="conv-only"><button id="b-report" title="문제가 이상하게 잡힌 쪽의 글자·글꼴·위치 정보와 쪽 그림을 문제은행 폴더의 _보고서에 저장합니다. PDF를 자르지 않고 Claude에게 보여 줄 수 있습니다.">보고서 저장</button></span>
+  <span class="conv-only"><button id="b-glyphs" title="책 전체에서 수식 글꼴(개념원리 BT… 등)에 쓰인 글자를 종류별로 하나씩 모아 그림 목록(압축 파일)으로 내려받습니다. Claude에게 주면 글자 대응표를 만듭니다">수식 글자 모으기</button><button id="b-report" title="문제가 이상하게 잡힌 쪽의 글자·글꼴·위치 정보와 쪽 그림을 문제은행 폴더의 _보고서에 저장합니다. PDF를 자르지 않고 Claude에게 보여 줄 수 있습니다.">보고서 저장</button></span>
   <span class="conv-only"><label class="f">출판사<input id="s-pub" value="비상" size="8"></label></span>
   <span class="conv-only"><label class="f">자료 종류<select id="s-kind"><option>교과서</option><option>교사용 평가자료</option><option>시중교재</option><option>기출</option><option>시험지</option><option>학교 프린트</option></select></label></span>
   <span class="conv-only" id="ex-sec" hidden><label class="f">연도<input id="s-year" size="4" placeholder="26"></label><label class="f">학교<input id="s-school" size="7" placeholder="태전고"></label><label class="f">시험<select id="s-exam"><option>중간</option><option>기말</option></select></label></span>
@@ -6855,6 +6855,58 @@ async function makeReport(which, from, to, memo) {
   download(await z.generateAsync({ type: 'blob' }), folder + '.zip');
   return folder + '.zip';
 }
+/* ── 수식 글자 모으기: 수식 글꼴(BT…·EH·NP·Hyhwp)과 낯선 글자를 (글꼴, 글자)마다 하나씩, 앞뒤 글자·쪽 그림 조각과 함께 모아
+   그림 목록(장마다 96칸) + 글자목록.json 압축 파일로 내려받음. Claude가 보고 글자 대응표를 만듦 ── */
+const GLYPH_FONT = /^(BT|EH|NP|Hyhwp)/;
+const glyphOdd = ch => /[\u0000-\u001f\u007f-¿Ā-ɏͰ-ϿЀ-῿-]/.test(ch);
+let glyphStop = false;
+$('#b-glyphs').onclick = async () => {
+  if (!pdf) return alert('PDF를 먼저 열어 주세요.');
+  const from = 1, to = pdf.numPages;
+  if (!confirm(`이 PDF ${to}장 전체에서 수식 글자를 모읍니다(쪽이 많으면 몇 분 걸려요). 계속할까요?\n(중간에 멈추려면 "쪽 이동" 표시 옆 글자를 보며 Esc)`)) return;
+  glyphStop = false; const onKey = e => { if (e.key === 'Escape') glyphStop = true; }; document.addEventListener('keydown', onKey);
+  const seen = new Map();
+  try {
+    for (let n = from; n <= to && !glyphStop; n++) {
+      $('#pginfo').textContent = `수식 글자 모으는 중… ${n} / ${to}장 (${seen.size}종) · Esc 멈춤`;
+      const P = await readPage(n);
+      for (const c of P.chars) {
+        if (!c.ch.trim() || !(GLYPH_FONT.test(c.font) || glyphOdd(c.ch)) || /[가-힣ㄱ-ㅎ①-⑳⑴-⒇]/.test(c.ch)) continue;
+        const k = c.font + '\u0001' + c.ch, g = seen.get(k);
+        if (g) { g.n++; if (g.pages.length < 6 && !g.pages.includes(n)) g.pages.push(n); continue; }
+        const line = P.chars.filter(o => Math.abs(o.base - c.base) < Math.max(3, c.size * 0.6) && o.x > c.x - 70 && o.x < c.x + 70).sort((a, b) => a.x - b.x);
+        const i = line.indexOf(c), ctx = line.slice(Math.max(0, i - 8), i).map(o => o.ch).join('') + '[' + c.ch + ']' + line.slice(i + 1, i + 7).map(o => o.ch).join('');
+        seen.set(k, { font: c.font, ch: c.ch, cp: [...c.ch].map(x => x.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')).join(' '), n: 1, pages: [n], ctx, size: +c.size.toFixed(1), at: { page: n, x: c.x, base: c.base, size: c.size, w: c.w } });
+      }
+    }
+  } finally { document.removeEventListener('keydown', onKey); }
+  const list = [...seen.values()].sort((a, b) => a.font.localeCompare(b.font) || a.cp.localeCompare(b.cp));
+  if (!list.length) { $('#pginfo').textContent = ''; return alert('수식 글꼴 글자를 찾지 못했습니다.'); }
+  /* 그림 목록: 칸마다 쪽 조각(그 글자 앞뒤) + 번호·글꼴·글자·코드·횟수 */
+  const COLS = 8, ROWS = 12, CW = 150, CH = 112, sheets = [];
+  for (let s0 = 0; s0 < list.length; s0 += COLS * ROWS) {
+    const part = list.slice(s0, s0 + COLS * ROWS), cv = document.createElement('canvas'); cv.width = COLS * CW; cv.height = Math.ceil(part.length / COLS) * CH;
+    const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
+    for (const [j, it] of part.entries()) {
+      $('#pginfo').textContent = `그림 목록 만드는 중… ${s0 + j + 1} / ${list.length}`;
+      const x = (j % COLS) * CW, y = Math.floor(j / COLS) * CH, a = it.at, P = await readPage(a.page);
+      const r = { x0: a.x - 22, x1: a.x + Math.max(a.w, a.size * 0.6) + 22, y0: a.base - a.size * 1.5, y1: a.base + a.size * 0.6 };
+      const url = await cropPng(P, r, 3), im = await new Promise(ok => { const m = new Image(); m.onload = () => ok(m); m.src = url; });
+      const k = Math.min((CW - 8) / im.width, 60 / im.height); g.drawImage(im, x + (CW - im.width * k) / 2, y + 4, im.width * k, im.height * k);
+      const cx = x + 4 + (a.x - r.x0) * 3 * k + (CW - 8 - im.width * k) / 2; g.strokeStyle = '#e11'; g.lineWidth = 1; g.strokeRect(cx - 1, y + 3, Math.max(4, (Math.max(a.w, a.size * 0.6)) * 3 * k) + 2, 62);
+      g.fillStyle = '#000'; g.font = 'bold 12px sans-serif'; g.fillText(`#${s0 + j + 1}  ${it.ch}  U+${it.cp}`, x + 4, y + 80);
+      g.font = '10px sans-serif'; g.fillText(`${it.font.replace(/^BTsusich?-?/, '').slice(0, 22)} ×${it.n}`, x + 4, y + 93); g.fillText(it.ctx.slice(0, 24), x + 4, y + 106);
+      g.strokeStyle = '#ccc'; g.strokeRect(x + 0.5, y + 0.5, CW - 1, CH - 1);
+    }
+    sheets.push(cv.toDataURL('image/png'));
+  }
+  const zip = new JSZip(), book = (bookName() || state.fileName || 'PDF').replace(/\.pdf$/i, '');
+  zip.file('glyphs.json', JSON.stringify({ v: 1, 만든때: new Date().toISOString(), PDF: state.fileName, 교재: bookName(), 장수: to, 글자: list.map((it, i) => ({ 번호: i + 1, 글꼴: it.font, 글자: it.ch, 코드: it.cp, 횟수: it.n, 쪽: it.pages, 앞뒤: it.ctx })) }, null, 1));
+  sheets.forEach((u, i) => zip.file(`sheet${String(i + 1).padStart(2, '0')}.png`, u.split(',')[1], { base64: true }));
+  download(await zip.generateAsync({ type: 'blob' }), `수식글자_${safeName(book)}.zip`);
+  $('#pginfo').textContent = '';
+  alert(`${glyphStop ? '멈췄습니다. ' : ''}수식 글자 ${list.length}종을 모아 압축 파일(수식글자_${safeName(book)}.zip)로 내려받았습니다.\nClaude 대화창에 그 압축 파일을 끌어다 놓고 "수식 글자 올렸어"라고 말해 주세요.`);
+};
 $('#b-report').onclick = () => {
   if (!pdf) return alert('PDF를 먼저 열어 주세요.');
   $('#rp-name1').textContent = state.fileName || '';
