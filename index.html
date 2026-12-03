@@ -4335,8 +4335,11 @@ window.addEventListener('pointerup', async ev => {
     const P = await readPage(state.pageNo);
     const box = { x0: Math.min(px, d.x), x1: Math.max(px, d.x), y0: Math.min(py, d.y), y1: Math.max(py, d.y) };
     const pageNum = state.items.find(x => x.pdfPage === state.pageNo)?.page || '';
-    const kind = isScanPage(P) ? '이미지' : '직접';   // 글자가 없는 스캔 쪽은 사진 문제로
-    const it = makeItem({ kind, num: String(state.items.filter(x => x.kind === kind).length + 1), box, skip: [] }, P, pageNum);
+    /* 평가자료: 그 쪽의 평가 구분(꼬리말 → 고른 구분)과 상자 안 번호(01 …)로 */
+    const wb = state.kind === '교사용 평가자료' && !isScanPage(P);
+    const kind = isScanPage(P) ? '이미지' : wb ? wbKindOf(P) : '직접';   // 글자가 없는 스캔 쪽은 사진 문제로
+    const nw = wb && words(P.chars).find(w => /DINPro-Bold/.test(w.font) && /^\d{2}$/.test(w.text) && w.x0 >= box.x0 - 4 && w.x0 < box.x1 && w.base > box.y0 && w.base < box.y1);
+    const it = makeItem({ kind, num: nw ? nw.text : String(state.items.filter(x => x.kind === kind).length + 1), box, skip: [] }, P, pageNum);
     if (kind !== '이미지') await autoFigs(it, P, true);
     state.items.push(it); sortItems(); addMode = false; $('#b-add').classList.remove('on');
     select(it.id); save();
@@ -4655,6 +4658,15 @@ async function inPdfKey(from, to) {
   if (!keyDoc) { keyDoc = { doc: pdf, name: state.fileName, pages: {} }; $('#b-aikey').disabled = false; }
   $('#pginfo').textContent = `정답·해설 ${n.linked}개를 문제에 연결했습니다.` + (n.kept ? ` (직접 고친 해설 ${n.kept}개는 그대로)` : '');
 }
+const wbKindOf = P => ((/(소|중|대)단원/.exec(P.foot || '') || /(소|중|대)단원/.exec(state.wbSec || '') || [])[1] || '소') + '단원';
+/* 고치기 칸 '종류' 목록: 자료 종류에 맞는 것만(평가자료는 소·중·대단원, 시중교재(개념원리)는 그 구역들, 교과서는 교과서 구역들). 지금 종류는 늘 넣음 */
+function kindsFor(cur) {
+  const T = state.kind === '교사용 평가자료' ? ['소단원', '중단원', '대단원', '직접', '이미지']
+    : state.kind === '시중교재' ? [...GN_KINDS, '직접', '이미지']
+    : KIND_ORDER.filter(k => !['익히기', '필수', 'STEP1', 'STEP2', '실력UP', '소단원', '중단원'].includes(k));
+  const list = [...new Set(T)];
+  return cur && !list.includes(cur) ? [cur, ...list] : list;
+}
 const AUTO_PAGES = 30;   // 이보다 긴 PDF는 장 범위를 골라 나눠서 찾음
 $('#b-find').onclick = async () => {
   if (!pdf) return alert('PDF를 먼저 열어 주세요.');
@@ -4816,7 +4828,7 @@ async function renderEditor() {
     <div class="row">
       <label class="f">파일 이름<input id="e-file" value="${esc(it.file)}" size="14"></label>
       <label class="f">교재 쪽<input id="e-page" value="${esc(it.page)}" size="4"></label>
-      <label class="f">종류<select id="e-kind">${KIND_ORDER.map(k => `<option ${k === it.kind ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
+      <label class="f">종류<select id="e-kind">${kindsFor(it.kind).map(k => `<option ${k === it.kind ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
       <label class="f">번호<input id="e-num" value="${esc(it.num)}" size="3"></label>
     </div>
     <div class="row">
