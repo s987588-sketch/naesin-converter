@@ -4416,7 +4416,7 @@ function findFigs(P, R) {
   const insideRatio = g => { const gx0 = g.x0 - 0.5, gx1 = g.x1 + 0.5, gy0 = g.y0 - 0.5, gy1 = g.y1 + 0.5;   // 가로·세로 줄(두께 0)도 셈
     const w = Math.max(0, Math.min(gx1, R.x1) - Math.max(gx0, R.x0)), h = Math.max(0, Math.min(gy1, R.y1) - Math.max(gy0, R.y0)); return (w * h) / ((gx1 - gx0) * (gy1 - gy0)); };
   const els = (P.gfx || []).filter(g => cx(g) > R.x0 && cx(g) < R.x1 && cy(g) > R.y0 && cy(g) < R.y1 && !g.white && insideRatio(g) >= (g.img ? 0.85 : 0.6)
-    && !(g.x1 - g.x0 > rw * 0.7 && g.y1 - g.y0 > rh * 0.45) && !(g.y1 - g.y0 < 2.5 && g.x1 - g.x0 > rw * 0.45) && !(g.x1 - g.x0 < 2.5 && g.y1 - g.y0 > rh * 0.45))
+    && !(g.x1 - g.x0 > rw * 0.7 && g.y1 - g.y0 > rh * 0.45) && !(g.y1 - g.y0 < 2.5 && g.x1 - g.x0 > rw * 0.45) && !(g.x1 - g.x0 < 2.5 && g.y1 - g.y0 > rh * 0.8))   // 세로줄은 상자 거의 전체 높이일 때만 칸 구분선(그래프 y축은 그림)
     .map(g => ({ x0: Math.max(g.x0, R.x0), x1: Math.min(g.x1, R.x1), y0: Math.max(g.y0, R.y0), y1: Math.min(g.y1, R.y1), s: g.stroke }));
   const near = (a, b, d) => a.x0 - d < b.x1 && b.x0 - d < a.x1 && a.y0 - d < b.y1 && b.y0 - d < a.y1;
   const join = (a, b) => ({ x0: Math.min(a.x0, b.x0), x1: Math.max(a.x1, b.x1), y0: Math.min(a.y0, b.y0), y1: Math.max(a.y1, b.y1) });
