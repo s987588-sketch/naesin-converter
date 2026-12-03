@@ -4438,7 +4438,12 @@ function findFigs(P, R) {
     if (inside.some(ch => /[가-힣]/.test(ch.ch) && P.chars.some(o => o.ch.trim() && Math.abs(o.base - ch.base) < 2 && inBox(o, R) && !inBox(o, c)))) continue;
     /* 둘레 이름표: 그림 상자에서 12pt 안의 글자 중, 그 줄이 거의 다 그림 둘레에 있는 것만 */
     const lab = P.chars.filter(ch => ch.ch.trim() && !ch.hid && !/[①-⑤⑴-⒇]/.test(ch.ch) && !inBox(ch, c) && inBox(ch, c, 12) && inBox(ch, R)).filter(ch => {
-      const line = P.chars.filter(o => o.ch.trim() && Math.abs(o.base - ch.base) < 2 && inBox(o, R));
+      /* 같은 줄 중에서도 그 글자와 붙어 있는 덩어리만(본문 줄 끝에서 멀리 떨어진 꼭짓점 이름 A는 이름표) */
+      const row = P.chars.filter(o => o.ch.trim() && Math.abs(o.base - ch.base) < 2 && inBox(o, R)).sort((a, b) => a.x - b.x);
+      let i0 = row.indexOf(ch), i1 = i0;
+      while (i0 > 0 && row[i0].x - (row[i0 - 1].x + row[i0 - 1].w) < 15) i0--;
+      while (i1 < row.length - 1 && row[i1 + 1].x - (row[i1].x + row[i1].w) < 15) i1++;
+      const line = row.slice(i0, i1 + 1);
       return line.filter(o => inBox(o, c, 12)).length >= line.length * 0.8;
     });
     for (const ch of lab) c = join(c, { x0: ch.x, x1: ch.x + ch.w, y0: ch.top, y1: ch.bot });
