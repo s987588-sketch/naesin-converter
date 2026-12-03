@@ -46,6 +46,7 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1
 .qchip { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: #eef2f7; color: #475467; }
 .qchip.ok { background: #e7f6ec; color: #17803d; } .qchip.warn { background: #fff4e0; color: #b45309; } .qchip.typ { margin-left: auto; }
 .qcard .qbody, .qcard #preview { border: 0; padding: 0; min-height: 0; line-height: 1.9; white-space: pre-wrap; word-break: keep-all; background: none; }
+.qchoices > div { display: flex; gap: 28px; margin: 6px 0; align-items: center; } .qchoices > div > span { display: flex; align-items: center; gap: 6px; flex: 1; } .qcm { align-self: flex-start; }
 .qfigs { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-end; gap: 16px; margin: 8px 0 2px; }
 .qfigs img { display: block; max-width: 100%; height: auto; }
 .qside { display: flex; gap: 12px; align-items: flex-start; } .qside > .qbody, .qside > #preview { flex: 1; min-width: 0; } .qside .qfigs { margin: 2px 0 0; }
@@ -4995,11 +4996,13 @@ function cardInner(it, opt = {}) {
   const img = imageRangeOf(it) && it.orig && it.orig.png && !String(it.text || '').trim();
   const figH = img ? `<div class="qfigs"><img src="${it.orig.png}" alt="사진 문제" style="width:100%"></div>`
     : figs.length ? `<div class="qfigs">${figs.map((f, i) => `<img src="${f.png}" alt="그림 ${i + 1}" style="width:${Math.round((f.w || 140) * PT_MM * CARD_PX_MM)}px">`).join('')}</div>` : '';
-  const bodyH = opt.live ? '<div id="preview"></div>' : `<div class="qbody">${renderPreview(it.text || '')}</div>`;
-  const side = figs.length && !img && figs.every(f => f.place === '오른쪽');
+  const cl = !img && choiceLayout(it);
+  const bodyH = (opt.live ? '<div id="preview"></div>' : `<div class="qbody">${renderPreview(cl ? cl.text : it.text || '')}</div>`)
+    + (cl ? `<div class="qchoices">${cl.rows.map(r => `<div>${r.map(({ m, f }) => `<span><span class="qcm">${m}</span><img src="${f.png}" alt="보기 ${m}" style="width:${Math.round((f.w || 140) * PT_MM * CARD_PX_MM)}px"></span>`).join('')}</div>`).join('')}</div>` : '');
+  const side = !cl && figs.length && !img && figs.every(f => f.place === '오른쪽');
   const ans = String(it.answer || '').trim();
   return `<div class="qhead"><span class="qnum">${esc(num)}</span>${kind}${it.sub ? `<span class="qchip">${esc(it.sub)}</span>` : ''}${st}<span class="qchip typ">${esc(ansTypeOf(it))}</span></div>`
-    + (side ? `<div class="qside">${bodyH}${figH}</div>` : bodyH + figH)
+    + (side ? `<div class="qside">${bodyH}${figH}</div>` : bodyH + (cl ? '' : figH))
     + (cardWarn(it) && !it.done ? `<div class="qwarn">⚠ ${esc(cardWarn(it))}</div>` : '')
     + `<div class="qfoot"><span>정답 ${ans ? `<b style="color:var(--ink,#1d2330);font-weight:normal">${renderPreview(ans)}</b>` : '<span class="qempty">비어 있음</span>'}</span><span>출처 ${esc(sourceText(it))}</span>`
     + (opt.actions ? `<span class="qact"><button data-qedit="${it.id}">고치기</button><button data-qdone="${it.id}">${it.done ? '검수 완료 풀기' : '✓ 검수 완료'}</button></span>` : '') + '</div>';
@@ -5007,7 +5010,8 @@ function cardInner(it, opt = {}) {
 function paintCard(it) {
   const c = $('#qcard'); if (!c) return;
   c.innerHTML = cardInner(it, { live: true });
-  $('#preview').innerHTML = renderPreview(it.text || '');
+  const cl = choiceLayout(it);
+  $('#preview').innerHTML = renderPreview(cl ? cl.text : it.text || '');
 }
 let cardFilter = 'all';
 const CARD_FILTERS = [['all', '전체', () => true], ['warn', '확인 필요', it => !it.done && !!cardWarn(it)], ['noans', '정답 없음', it => !String(it.answer || '').trim()], ['todo', '검수 전', it => !it.done], ['done', '검수 완료', it => !!it.done]];
@@ -6087,6 +6091,17 @@ function dzHeader(h, ...binIds) {
   return h.replace(/<hh:borderFills itemCnt="\d+">/, `<hh:borderFills itemCnt="${n + binIds.length}">`).replace('</hh:borderFills>', bfs + '</hh:borderFills>');
 }
 /* 한 문제의 그림 여러 개는 한 줄에 나란히(가운데). 사진 문제(쪽·문제 사진)는 혼자 한 줄 */
+/* 보기가 그림인 문제(① ② … 줄에 글 없이 번호만, 그림 수 = 보기 수): 그림을 보기 번호 옆에 붙여 보여 줌. 저장 형식은 그대로(보여 줄 때만) */
+function choiceLayout(it) {
+  const figs = (it.figs || []).filter(f => f.png && !f.photo); if (figs.length < 2) return null;
+  const lines = String(it.text || '').split('\n'), MK = /[①-⑳⑴-⒇]/g;
+  const only = l => { const t = l.replace(/\{탭\}|\{들여\}|\{가운데\}/g, ' ').trim(); return t && t.replace(MK, '').trim() === '' ? t.match(MK) : null; };
+  const rows = [], keep = [];
+  for (const l of lines) { const m = only(l); if (m) rows.push(m); else keep.push(l); }
+  if (!rows.length || rows.flat().length !== figs.length) return null;
+  let k = 0;
+  return { text: keep.join('\n'), rows: rows.map(r => r.map(m => ({ m, f: figs[k++] }))) };
+}
 function figRows(figs) {
   const rows = []; let cur = [];
   for (const f of figs || []) { if (f.photo) { if (cur.length) rows.push(cur); rows.push([f]); cur = []; } else cur.push(f); }
@@ -6102,8 +6117,10 @@ function hwpxBuild(list, opt) {
     if (it.mid !== lastMid) { n = 0; lastMid = it.mid; }
     n++;
     if (opt.src) body += P(PARA.right, R(CHAR.src, T(it.src ?? sourceText(it))));
-    textBlocks(it.text).forEach((b, i) => { body += b.box ? P(PARA.left, R(CHAR.body, FRAME(b.box, b.lines.map(l => LINE(/^\{가운데\}/.test(l) ? PARA.center : PARA.left, l, '', COL_W - 1800)).join(''), COL_W - 600) + '<hp:t/>')) : LINE(/^\{가운데\}/.test(b.s) ? PARA.center : PARA.left, b.s, i === 0 ? n + '. ' : '', COL_W - 200); });
-    for (const g of figRows(it.figs)) body += P(PARA.center, R(CHAR.body, g.map(f => PIC(f)).join('<hp:t>    </hp:t>') + '<hp:t/>'));
+    const cl = choiceLayout(it);
+    textBlocks(cl ? cl.text : it.text).forEach((b, i) => { body += b.box ? P(PARA.left, R(CHAR.body, FRAME(b.box, b.lines.map(l => LINE(/^\{가운데\}/.test(l) ? PARA.center : PARA.left, l, '', COL_W - 1800)).join(''), COL_W - 600) + '<hp:t/>')) : LINE(/^\{가운데\}/.test(b.s) ? PARA.center : PARA.left, b.s, i === 0 ? n + '. ' : '', COL_W - 200); });
+    if (cl) for (const r of cl.rows) body += P(PARA.left, R(CHAR.body, r.map(({ m, f }) => T(m + ' ') + PIC(f)).join('<hp:t>      </hp:t>') + '<hp:t/>'));
+    else for (const g of figRows(it.figs)) body += P(PARA.center, R(CHAR.body, g.map(f => PIC(f)).join('<hp:t>    </hp:t>') + '<hp:t/>'));
     if (opt.ans && it.answer) body += P(PARA.left, R(CHAR.bold, T('정답 ')) + line(it.answer));
     body += P(PARA.left, R(CHAR.body, '<hp:t/>')) + P(PARA.left, R(CHAR.body, '<hp:t/>'));
     prv.push(n + '. ' + String(it.text || '').replace(/\$/g, ''));
@@ -7521,8 +7538,10 @@ function bookHwpx(items, opt) {
     const newMid = it.mid !== lastMid; lastMid = it.mid;
     if (newMid) inner += P(PARA.left, R(CHAR.bold, T('■ ' + it.mid)));
     if (opt.src) inner += P(PARA.right, R(CHAR.src, T(it.src)));
-    textBlocks(it.text).forEach((b, i) => { inner += b.box ? P(PARA.left, R(CHAR.body, W.FRAME(b.box, b.lines.map(l => LINE(/^\{가운데\}/.test(l) ? PARA.center : PARA.left, l, '', (opt.endnote ? colW - 800 : colW) - 1800)).join(''), (opt.endnote ? colW - 800 : colW) - 600) + '<hp:t/>')) : LINE(/^\{가운데\}/.test(b.s) ? PARA.center : PARA.left, b.s, i === 0 ? it.n + '. ' : '', (opt.endnote ? colW - 800 : colW) - 200); });
-    for (const g of figRows(it.figs)) inner += P(PARA.center, R(CHAR.body, g.map(f => PIC(f.photo ? { ...f, maxH: (it.two ? slot * 2 + 500 : slot) - 3000 } : f)).join('<hp:t>    </hp:t>') + '<hp:t/>'));
+    const cl = choiceLayout(it);
+    textBlocks(cl ? cl.text : it.text).forEach((b, i) => { inner += b.box ? P(PARA.left, R(CHAR.body, W.FRAME(b.box, b.lines.map(l => LINE(/^\{가운데\}/.test(l) ? PARA.center : PARA.left, l, '', (opt.endnote ? colW - 800 : colW) - 1800)).join(''), (opt.endnote ? colW - 800 : colW) - 600) + '<hp:t/>')) : LINE(/^\{가운데\}/.test(b.s) ? PARA.center : PARA.left, b.s, i === 0 ? it.n + '. ' : '', (opt.endnote ? colW - 800 : colW) - 200); });
+    if (cl) for (const r of cl.rows) inner += P(PARA.left, R(CHAR.body, r.map(({ m, f }) => T(m + ' ') + PIC(f)).join('<hp:t>      </hp:t>') + '<hp:t/>'));
+    else for (const g of figRows(it.figs)) inner += P(PARA.center, R(CHAR.body, g.map(f => PIC(f.photo ? { ...f, maxH: (it.two ? slot * 2 + 500 : slot) - 3000 } : f)).join('<hp:t>    </hp:t>') + '<hp:t/>'));
     if (opt.teacher && it.answer) inner += P(PARA.left, R(CHAR.bold, T('정답 ')) + line(it.answer));
     /* 해설을 미주로: 칸(표) 바로 뒤에 미주 표시를 두고(칸 폭을 조금 줄여 같은 줄에), 내용은 [중단원 번호] 정답 + 해설 */
     const note = opt.endnote ? R(CHAR.body, W.NOTE(k => P(PARA.left, R(CHAR.body, W.NOTENUM(k)) + line(`[${it.mid} ${it.n}번] 정답 ${it.answer || '-'}`))
@@ -7615,8 +7634,8 @@ async function bookPrint(items, dz) {
   const cell = ({ it, span }, idx) => `<div class="slot" style="height:calc(var(--slot) * ${span} + ${span - 1} * 4mm)">
       ${idx === 0 && it.first ? `<div class="mid">■ ${esc(it.mid)}</div>` : ''}
       ${bk.src ? `<div class="src">${esc(it.src)}</div>` : ''}
-      <div class="q">${textBlocks(it.text).map((b, i) => b.box ? qboxHtml(b) : (i === 0 ? `<b>${it.n}.</b> ` : '') + mathLine(b.s) + '<br>').join('')}</div>
-      ${figRows(it.figs).map(g => `<div class="fig">${g.map(f => `<img src="${f.png}" style="${f.photo ? `max-width:100%;max-height:calc(var(--slot) * ${span} + ${span - 1} * 4mm - 14mm)` : `width:${Math.min(f.w, 220)}pt;max-width:${(100 / g.length).toFixed(1)}%`};vertical-align:bottom;margin:0 2mm" alt="">`).join('')}</div>`).join('')}
+      <div class="q">${textBlocks(choiceLayout(it)?.text ?? it.text).map((b, i) => b.box ? qboxHtml(b) : (i === 0 ? `<b>${it.n}.</b> ` : '') + mathLine(b.s) + '<br>').join('')}</div>
+      ${choiceLayout(it) ? choiceLayout(it).rows.map(r => `<div class="fig" style="text-align:left">${r.map(({ m, f }) => `<span style="display:inline-block;margin-right:6mm">${m} <img src="${f.png}" style="width:${Math.min(f.w, 160)}pt;vertical-align:middle" alt=""></span>`).join('')}</div>`).join('') : figRows(it.figs).map(g => `<div class="fig">${g.map(f => `<img src="${f.png}" style="${f.photo ? `max-width:100%;max-height:calc(var(--slot) * ${span} + ${span - 1} * 4mm - 14mm)` : `width:${Math.min(f.w, 220)}pt;max-width:${(100 / g.length).toFixed(1)}%`};vertical-align:bottom;margin:0 2mm" alt="">`).join('')}</div>`).join('')}
       ${bk.teacher && it.answer ? `<div class="ans"><b>정답</b> ${renderPreview(it.answer)}</div>` : ''}
     </div>`;
   let lastMid = null;
