@@ -3528,6 +3528,19 @@ async function readPage(n, doc = pdf, cache = pages) {
     const t = U.transform(vp.transform, m), pts = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].map(p => U.applyTransform(p, t));
     return { x0: Math.min(...pts.map(p => p[0])), x1: Math.max(...pts.map(p => p[0])), y0: Math.min(...pts.map(p => p[1])), y1: Math.max(...pts.map(p => p[1])) };
   };
+  /* pdf.js 3.11 의 도형 상자(minMax)는 곡선을 빼먹어 타원·원·점이 한 점이 됨 → 조각 좌표(곡선의 조절점 포함)로 직접 셈 */
+  const pathBox = (ops, args) => {
+    if (!ops || !args) return null;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, k = 0;
+    const pt = (x, y) => { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); };
+    for (const op of ops) {
+      const n = op === O.moveTo || op === O.lineTo ? 2 : op === O.curveTo ? 6 : op === O.curveTo2 || op === O.curveTo3 ? 4 : op === O.rectangle ? 4 : 0;
+      if (op === O.rectangle) { pt(args[k], args[k + 1]); pt(args[k] + args[k + 2], args[k + 1] + args[k + 3]); }
+      else for (let j = 0; j < n; j += 2) pt(args[k + j], args[k + j + 1]);
+      k += n;
+    }
+    return isFinite(x0) ? [x0, x1, y0, y1] : null;
+  };
   const PAINT = new Set([O.fill, O.eoFill, O.stroke, O.closeStroke, O.fillStroke, O.eoFillStroke, O.closeFillStroke, O.closeEOFillStroke]);
   const IMG = new Set([O.paintImageXObject, O.paintInlineImageXObject, O.paintImageMaskXObject, O.paintJpegXObject].filter(x => x != null));
   for (let i = 0; i < ol.fnArray.length; i++) {
@@ -3535,10 +3548,10 @@ async function readPage(n, doc = pdf, cache = pages) {
     if (f === O.transform) ctm = U.transform(ctm, a);
     else if (f === O.paintFormXObjectBegin) { formStack.push(ctm); if (a[0]) ctm = U.transform(ctm, a[0]); }
     else if (f === O.paintFormXObjectEnd) ctm = formStack.pop() || ctm;
-    else if (f === O.constructPath) path = a[2] ? { mm: a[2], ctm } : null;
+    else if (f === O.constructPath) { const mm = pathBox(a[0], a[1]) || a[2]; path = mm ? { b: boxOf(ctm, mm[0], mm[1], mm[2], mm[3]) } : null; }
     else if (f === O.endPath || f === O.clip || f === O.eoClip) path = null;
     else if (PAINT.has(f) && path) {
-      const [x0, x1, y0, y1] = path.mm, b = boxOf(path.ctm, x0, x1, y0, y1);
+      const b = { ...path.b };
       const fillOnly = f === O.fill || f === O.eoFill;
       b.white = fillOnly && fill[0] >= 245 && fill[1] >= 245 && fill[2] >= 245; b.stroke = !fillOnly;
       if (isFinite(b.x0)) gfx.push(b); path = null;
@@ -3767,6 +3780,9 @@ function detect(P, carry) {
       if (c.top > last + gapLimit) { bottom = last + 4; break; }
       if (c.bot > last) last = c.bot;
     }
+    /* 글 아래로 이어진 그림(마지막 보기 ⑤의 대응 그림 등)도 상자 안에: 글 끝에 붙어 시작하는 도형만 차례로 */
+    for (const g of (P.gfx || []).filter(g => !g.white && !g.img && g.x0 >= xL - 2 && g.x1 <= xR + 2 && g.y0 > top && g.y1 < bottom + 2 && g.y1 - g.y0 < 200).sort((a, b) => a.y0 - b.y0))
+      if (g.y0 < last + 6 && g.y1 > last) last = g.y1;
     if (!nexts.length || bottom > last + 4) bottom = Math.min(bottom, last + 4);
     /* 예제: 안쪽의 '풀이'·'증명' 표시부터는 해설, '답' 표시 오른쪽은 정답 */
     let solY = null, ans = null;
@@ -4396,7 +4412,8 @@ function oddOf(it, P) {
 function findFigs(P, R) {
   const rw = R.x1 - R.x0, rh = R.y1 - R.y0, cx = g => (g.x0 + g.x1) / 2, cy = g => (g.y0 + g.y1) / 2;
   /* 상자 밖으로 크게 삐져나간 것(장식 그림·사진)은 뺌 */
-  const insideRatio = g => { const w = Math.max(0, Math.min(g.x1, R.x1) - Math.max(g.x0, R.x0)), h = Math.max(0, Math.min(g.y1, R.y1) - Math.max(g.y0, R.y0)), a = Math.max(1e-6, (g.x1 - g.x0) * (g.y1 - g.y0)); return (w * h) / a; };
+  const insideRatio = g => { const gx0 = g.x0 - 0.5, gx1 = g.x1 + 0.5, gy0 = g.y0 - 0.5, gy1 = g.y1 + 0.5;   // 가로·세로 줄(두께 0)도 셈
+    const w = Math.max(0, Math.min(gx1, R.x1) - Math.max(gx0, R.x0)), h = Math.max(0, Math.min(gy1, R.y1) - Math.max(gy0, R.y0)); return (w * h) / ((gx1 - gx0) * (gy1 - gy0)); };
   const els = (P.gfx || []).filter(g => cx(g) > R.x0 && cx(g) < R.x1 && cy(g) > R.y0 && cy(g) < R.y1 && !g.white && insideRatio(g) >= (g.img ? 0.85 : 0.6)
     && !(g.x1 - g.x0 > rw * 0.7 && g.y1 - g.y0 > rh * 0.45) && !(g.y1 - g.y0 < 2.5 && g.x1 - g.x0 > rw * 0.45) && !(g.x1 - g.x0 < 2.5 && g.y1 - g.y0 > rh * 0.45))
     .map(g => ({ x0: Math.max(g.x0, R.x0), x1: Math.min(g.x1, R.x1), y0: Math.max(g.y0, R.y0), y1: Math.min(g.y1, R.y1), s: g.stroke }));
@@ -4419,7 +4436,7 @@ function findFigs(P, R) {
     /* 본문 줄을 가로지르면(그림 안 한글이 그림 밖으로 이어지는 줄) 그림이 아님 */
     if (inside.some(ch => /[가-힣]/.test(ch.ch) && P.chars.some(o => o.ch.trim() && Math.abs(o.base - ch.base) < 2 && inBox(o, R) && !inBox(o, c)))) continue;
     /* 둘레 이름표: 그림 상자에서 12pt 안의 글자 중, 그 줄이 거의 다 그림 둘레에 있는 것만 */
-    const lab = P.chars.filter(ch => ch.ch.trim() && !ch.hid && !inBox(ch, c) && inBox(ch, c, 12) && inBox(ch, R)).filter(ch => {
+    const lab = P.chars.filter(ch => ch.ch.trim() && !ch.hid && !/[①-⑤⑴-⒇]/.test(ch.ch) && !inBox(ch, c) && inBox(ch, c, 12) && inBox(ch, R)).filter(ch => {
       const line = P.chars.filter(o => o.ch.trim() && Math.abs(o.base - ch.base) < 2 && inBox(o, R));
       return line.filter(o => inBox(o, c, 12)).length >= line.length * 0.8;
     });
@@ -4427,7 +4444,10 @@ function findFigs(P, R) {
     out.push({ x0: Math.max(R.x0, c.x0 - 3), x1: Math.min(R.x1, c.x1 + 3), y0: Math.max(R.y0, c.y0 - 3), y1: Math.min(R.y1, c.y1 + 3) });
   }
   /* 같은 줄에 나란히 놓인 그림(△ABC와 △DEF 같은)은 한 그림으로 */
-  const row = (a, b) => Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) > 0.5 * Math.min(a.y1 - a.y0, b.y1 - b.y0) && Math.max(a.x0, b.x0) - Math.min(a.x1, b.x1) < 45;
+  /* 단, 사이에 보기 번호(②, ⑵ …)가 있으면 보기마다 따로 */
+  const marks = P.chars.filter(ch => /[①-⑤⑴-⒇]/.test(ch.ch) && inBox(ch, R));
+  const split = (a, b) => { const [l, r] = a.x0 < b.x0 ? [a, b] : [b, a]; return marks.some(m => m.x >= l.x1 - 14 && m.x + m.w <= r.x0 + 14 && m.base > Math.min(a.y0, b.y0) - 4 && m.top < Math.max(a.y1, b.y1)); };
+  const row = (a, b) => Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) > 0.5 * Math.min(a.y1 - a.y0, b.y1 - b.y0) && Math.max(a.x0, b.x0) - Math.min(a.x1, b.x1) < 45 && !split(a, b);
   for (let changed = true; changed;) { changed = false; for (let i = 0; i < out.length && !changed; i++) for (let j = i + 1; j < out.length; j++) if (row(out[i], out[j])) { out[i] = join(out[i], out[j]); out.splice(j, 1); changed = true; break; } }
   return out.sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
 }
@@ -4578,8 +4598,8 @@ async function detectGN(P, carry) {
   const pageNum = pnw.length ? pnw[0].text : P.pageNum;
   const footY = Math.min(P.footY, ...pnw.map(w => w.top - 4));
   /* 세로줄(오른쪽 날개 칸 경계) */
-  const vr = (P.gfx || []).filter(g => g.x1 - g.x0 < 2.5 && g.y1 - g.y0 > P.h * 0.35 && g.x0 > P.w * 0.55 && g.x0 < P.w * 0.92).sort((a, b) => a.x0 - b.x0)[0];
-  const xR = vr ? vr.x0 - 4 : P.w * 0.9;
+  const vr = (P.gfx || []).filter(g => g.x1 - g.x0 < 14 && g.y1 - g.y0 > P.h * 0.35 && g.x0 > P.w * 0.55 && g.x0 < P.w * 0.92).sort((a, b) => a.x0 - b.x0)[0];   // 세로줄(끝 장식 곡선 때문에 상자가 조금 넓을 수 있음)
+  const xR = vr ? (vr.x0 + vr.x1) / 2 - 4 : P.w * 0.9;
   const ex = W.filter(w => /^\d{2}$/.test(w.text) && /DIN-Bold/.test(w.font) && w.size >= 17 && w.base < footY);
   const nums = W.filter(w => /^\d{1,3}$/.test(w.text) && /DINPro-Bold/.test(w.font) && w.size >= 14 && w.size < 17 && w.x0 < P.w * 0.3 && w.base < footY);
   const steps = W.filter(w => w.text === 'STEP' && w.base < footY).map(w => ({ w, n: (W.find(d => /^\d$/.test(d.text) && d.x0 > w.x1 - 1 && d.x0 - w.x1 < 12 && Math.abs(d.base - w.base) < 4) || {}).text || '1' }));
