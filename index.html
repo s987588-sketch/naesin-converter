@@ -4010,6 +4010,22 @@ function tidyMath(m) {
    °±²³·×÷ 처럼 실제로 쓰는 기호는 뺌 */
 const ODD = /[\u0000-\u001f\u007f-\u00af\u00b4-\u00b6\u00b8-\u00d6\u00d8-\u00f6\u00f8-\u00ff\u0100-\u036f\u0400-\u10ff\u1200-\u1fff\ue000-\uf8ff\ufffd]/;
 /* 상자 안 글자 → "글자 $수식$ 글자" (줄 바꿈 유지) */
+/* 줄 다듬기: ① 큰 중괄호로 나눈 식(f(x)={2 (x>1) / 1 (x≤1))이 두 줄로 갈라지면 한 식(cases)으로
+   ② 그림 이름표에서 떨어져 나온 괄호 하나만 있는 줄은 버림 */
+function tidyLines(text) {
+  const L = String(text).split('\n'), mathOnly = l => /^(\{(들여|가운데)\})?\$[^$]+\$[.,]?$/.test(l.trim());
+  const opens = m => (m.match(/\\\{/g) || []).length - (m.match(/\\\}/g) || []).length;
+  for (let i = 0; i < L.length - 1; i++) {
+    const segs = [...L[i].matchAll(/\$([^$]*)\$/g)], last = segs[segs.length - 1];
+    if (!last || opens(last[1]) !== 1 || !mathOnly(L[i + 1]) || opens(L[i + 1]) !== 0) continue;
+    const k = last[1].lastIndexOf('\\{'), a = last[1].slice(0, k).trim(), x = last[1].slice(k + 2).trim();
+    const y = L[i + 1].trim().replace(/^\{(들여|가운데)\}/, '').replace(/^\$|\$[.,]?$/g, '').trim();
+    if (!x || !y) continue;
+    L[i] = L[i].slice(0, last.index) + `$${a}\\begin{cases} ${x} \\\\ ${y} \\end{cases}$` + L[i].slice(last.index + last[0].length);
+    L.splice(i + 1, 1);
+  }
+  return L.filter(l => !/^(\{(들여|가운데)\})?\$\s*[()[\]]\s*\$$/.test(l.trim())).join('\n');
+}
 function extractText(P, box, skip = [], figs = [], opt = {}) {
   const inFig = c => figs.some(r => c.x + c.w / 2 > r.x0 && c.x + c.w / 2 < r.x1 && (c.top + c.bot) / 2 > r.y0 && (c.top + c.bot) / 2 < r.y1);
   const sk = new Set(skip);
@@ -4180,7 +4196,7 @@ function extractText(P, box, skip = [], figs = [], opt = {}) {
       else text += (prev.endSpace || /[$.,)]$/.test(prev.s) || /^[$(]/.test(L.s) || /[가는은을를의에와과고며면서도로써여져다요]$/.test(prev.s) ? ' ' : '') + s;   // 낱말 사이면 빈칸, 중간이면 붙여 씀
     });
     if (outLines.length && outLines[outLines.length - 1].frame >= 0) text += close(outLines[outLines.length - 1].frame);
-    return text;
+    return tidyLines(text);
   }
   outLines.forEach((L, i) => {
     if (i === 0) { text = (L.frame >= 0 ? open(L.frame) : '') + L.s; return; }
@@ -4189,7 +4205,7 @@ function extractText(P, box, skip = [], figs = [], opt = {}) {
     else text += keepBreak(prev, L) ? '\n' + L.s : (prev.endSpace || /[$.,)]$/.test(prev.s) || /^[$(]/.test(L.s) || /[가는은을를의에와과고며면서도로써여져다요]$/.test(prev.s) ? ' ' : '') + L.s;
   });
   if (outLines.length && outLines[outLines.length - 1].frame >= 0) text += close(outLines[outLines.length - 1].frame);
-  return text;
+  return tidyLines(text);
 }
 
 /* ── 수식: 화면 미리보기(KaTeX)와 한글 수식 문자열 ── */
