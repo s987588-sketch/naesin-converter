@@ -4097,7 +4097,7 @@ function extractText(P, box, skip = [], figs = [], opt = {}) {
     }
     const rest = cs2.filter(c => !c.inFrac);
     cs2.forEach(c => delete c.inFrac);
-    return rest.concat(out).sort((a, b) => a.x - b.x);
+    return rest.concat(out).sort((a, b) => (Math.abs(a.x - b.x) < 0.5 ? a.w - b.w : a.x - b.x));
   };
   /* 분자·분모 안의 글자들. 작게 올라간 수식 글자는 위첨자(분자 (√a)² 같은) */
   const mathOf = cs => {
@@ -4109,7 +4109,7 @@ function extractText(P, box, skip = [], figs = [], opt = {}) {
     }).join(''));
   };
   const outLines = lines.map(L => {
-    const cs2 = fracs(L.cs.sort((a, b) => a.x - b.x));
+    const cs2 = fracs(L.cs.sort((a, b) => (Math.abs(a.x - b.x) < 0.5 ? a.w - b.w : a.x - b.x)));   // 같은 자리면 폭 0인 표시(근호 덮개 끝 등)가 먼저
     const endSpace = cs2.length && cs2[cs2.length - 1].ch === ' ';
     const bases = cs2.filter(c => c.ch.trim() && !/^NPB?(ISHS|ISHD)/.test(c.font)).map(c => c.base).sort((a, b) => a - b), lineBase = bases[bases.length >> 1] ?? 0;
     const sizes = cs2.filter(c => c.ch.trim()).map(c => c.size).sort((a, b) => a - b), lineSize = sizes[sizes.length >> 1] ?? 10;
