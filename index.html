@@ -252,7 +252,7 @@ label:has(> input[type=checkbox]), label:has(> input[type=radio]) { display: inl
   <span class="sp"></span>
   <button id="b-bank" title="문제 json만 모아 두는 전용 폴더(예: 내 드라이브/문제은행 JSON)를 고릅니다. 시판 교재 파일이 있는 폴더와는 따로 둡니다">문제은행 JSON 폴더 연결</button>
   <span class="conv-only"><button id="b-tobank" title="목록의 문제를 모두 문제은행 JSON 폴더에 저장합니다(검수 완료 표시는 선택). 오타는 앱의 원본 비교에서 확인합니다">문제은행에 저장</button></span>
-  <span class="conv-only"><button id="b-load" title="임시 저장한 작업을 이어서 합니다(문제은행 JSON/_임시저장)">작업 불러오기</button><input type="file" id="f-json" accept=".json" hidden></span>
+  <span class="conv-only"><button id="b-load" title="임시 저장한 작업을 이어서 합니다(문제은행 JSON/_임시저장). Claude가 만든 AI 검토 결과(_검토.json)도 여기서 넣습니다">작업 불러오기</button><input type="file" id="f-json" accept=".json" hidden></span>
   <span class="conv-only"><button id="b-save" title="검수 중인 작업 전체를 임시 저장합니다(문제은행 JSON/_임시저장). 완성된 문제는 '문제은행에 저장'으로">작업 저장</button></span>
   <span class="conv-only"><button id="b-hwpx" class="primary">HWPX 저장</button></span>
 </header>
@@ -4887,6 +4887,7 @@ async function renderEditor() {
     ${document.body.classList.contains('scanmode') && !it.ai ? `<p class="oddwarn">⚠ 아직 AI 변환 전인 그림 상자입니다(글·수식·다시 그린 그림이 없음). 위의 <b>"변환 시작"</b>을 누르면 AI가 이 쪽의 문제를 새로 만들고, 그 뒤 여기서 원본과 비교해 검수합니다.</p>` : ''}
     ${it.aiNote ? `<p class="oddwarn">⚠ AI가 확인을 부탁한 곳: ${esc(it.aiNote)}</p>` : ''}
     ${it.figNote ? `<p class="note">그림 검수에서 고친 점: ${esc(it.figNote)}</p>` : ''}
+    ${reviewBox(it)}
     ${it.unsure && it.unsure.length ? `<p class="oddwarn">⚠ 읽기 애매한 글자 ${it.unsure.length}개: ${[...new Set(it.unsure.map(u => u.ch))].map(ch => `<code>${esc(ch)}</code>`).join('')} — 왼쪽 원본에 빨간 상자로 표시했어요. "낯선 기호 고치기"로 맞는 기호를 정하거나 글을 직접 고친 뒤 검수 완료를 체크하세요.</p>` : ''}
     <div>
       <div class="row" style="justify-content:space-between;align-items:center"><b>문제 글</b><span class="row"><button id="e-learn" title="이 상자 왼쪽 위의 문제 번호 모양을 배워 같은 모양의 문제를 모두 찾습니다">이 모양으로 모두 찾기</button><button id="e-symfix" title="수식 글꼴의 낯선 글자를 기호로 바꾸는 표">낯선 기호 고치기</button><button id="e-reread">원본에서 다시 읽기</button></span></div>
@@ -5008,7 +5009,7 @@ $('#st-2').onclick = () => { if (!state.items.length) return alert('먼저 1단�
 $('#st-3').onclick = () => { if (!state.items.length) return alert('먼저 1단계에서 문제를 찾아 주세요.'); setStep(3); };
 /* ── 문제 카드: 한 문제의 글·수식·그림·정답을 최종 모양으로(검수 화면 오른쪽, 카드로 모아 보기) ── */
 const CARD_PX_MM = 3.2;   // 화면에서 그림 1mm = 3.2px(인쇄 크기 비율대로)
-const cardWarn = it => it.aiNote || (it.unsure && it.unsure.length ? `읽기 애매한 글자 ${it.unsure.length}개` : '');
+const cardWarn = it => (it.review && it.review.판정 !== '괜찮음' ? `AI 검토: ${it.review.이유 || '원본과 다른 곳이 있음'}` : '') || it.aiNote || (it.unsure && it.unsure.length ? `읽기 애매한 글자 ${it.unsure.length}개` : '');
 function cardInner(it, opt = {}) {
   const n = String(it.num || ''), num = (/^\d$/.test(n) ? '0' + n : n) || '?';
   const kind = it.kind && it.kind !== '문제' ? `<span class="qchip">${esc(it.kind)}</span>` : '';
@@ -5926,7 +5927,43 @@ $('#b-save').onclick = async () => {
   }
   download(new Blob([data], { type: 'application/json' }), workName());
 };
+/* ── AI 검토 결과(요금제 안에서 Claude가 원본 쪽과 비교해 만든 <작업>_검토.json) ──
+   { 종류: '검토', v: 1, 작업: PDF 이름, 만든때, 문제: [{ 파일, 판정: '괜찮음' | '확인 필요', 이유, 문제글?, 정답?, 해설? }] }
+   문제마다 it.review 로 붙이고, '확인 필요'는 카드·목록에 표시. 제안 글은 고치기 화면에서 버튼으로 바꿈(저절로 바꾸지 않음) */
+function applyReview(o) {
+  if (!state.items.length) return alert('검토 결과를 넣을 작업이 없습니다. 같은 PDF의 작업을 먼저 불러오거나 문제를 찾아 주세요.');
+  if (o.작업 && state.fileName && o.작업 !== state.fileName && !confirm(`검토 결과는 "${o.작업}"의 것이고 지금 작업은 "${state.fileName}"입니다. 그래도 넣을까요?`)) return;
+  let n = 0, warn = 0; const miss = [];
+  for (const r of o.문제 || []) {
+    const it = state.items.find(x => x.file === r.파일);
+    if (!it) { miss.push(r.파일); continue; }
+    it.review = { 판정: r.판정 || '확인 필요', 이유: r.이유 || '', 문제: r.문제글 ?? null, 정답: r.정답 ?? null, 해설: r.해설 ?? null, 때: o.만든때 || '' };
+    n++; if (it.review.판정 !== '괜찮음') warn++;
+  }
+  renderList(); renderEditor(); save();
+  alert(`AI 검토 결과를 문제 ${n}개에 넣었습니다. 확인 필요 ${warn}개, 괜찮음 ${n - warn}개.` + (miss.length ? `\n지금 작업에 없는 문제 ${miss.length}개는 건너뛰었습니다: ${miss.slice(0, 8).join(', ')}${miss.length > 8 ? ' …' : ''}` : '') + '\n\n"카드로 모아 보기"의 "확인 필요"에서 표시된 문제만 보시면 됩니다.');
+}
+function reviewBox(it) {
+  const r = it.review; if (!r || r.판정 === '괜찮음') return r ? '<p class="note">✓ AI 검토: 원본과 같음</p>' : '';
+  const sug = [['문제', '문제 글'], ['정답', '정답'], ['해설', '해설']].filter(([k]) => r[k] != null && r[k] !== '');
+  return `<div class="oddwarn" style="display:block"><b>⚠ AI 검토: ${esc(r.이유 || '원본과 다른 곳이 있음')}</b>`
+    + sug.map(([k, l]) => `<div style="margin-top:4px"><span class="note">제안 ${l}:</span> ${renderPreview(r[k])}</div>`).join('')
+    + `<div class="row" style="margin-top:6px">${sug.length ? '<button id="rv-apply" class="primary">제안대로 바꾸기</button>' : ''}<button id="rv-clear">검토 표시 지우기</button></div></div>`;
+}
+document.addEventListener('click', e => {
+  const id = e.target && e.target.id; if (id !== 'rv-apply' && id !== 'rv-clear') return;
+  const it = state.items.find(x => x.id === state.selId); if (!it || !it.review) return;
+  if (id === 'rv-apply') {
+    const r = it.review;
+    if (r.문제 != null && r.문제 !== '') { it.text = r.문제; it.edited = true; }
+    if (r.정답 != null && r.정답 !== '') it.answer = r.정답;
+    if (r.해설 != null && r.해설 !== '') { it.sol = r.해설; it.solEdited = true; }
+  }
+  it.review = { ...it.review, 판정: '괜찮음', 처리: id === 'rv-apply' ? '제안 적용' : '지움' };
+  renderList(); renderEditor(); save();
+});
 function loadWork(obj) {
+  if (obj && obj.종류 === '검토') return applyReview(obj);
   const before = pdf && state.fileName;
   applyState(obj);
   renderList(); renderEditor();
@@ -5941,7 +5978,7 @@ async function workList() {
   const out = [];
   for await (const [n, h] of dir.entries()) {
     if (h.kind !== 'file' || !n.endsWith('.json')) continue;
-    try { const o = JSON.parse(await (await h.getFile()).text()); out.push({ n, o, t: o.저장한때 || '', cnt: (o.items || []).length, done: (o.items || []).filter(x => x.done).length }); } catch (e) { }
+    try { const o = JSON.parse(await (await h.getFile()).text()); out.push({ n, o, t: o.저장한때 || o.만든때 || '', review: o.종류 === '검토', cnt: o.종류 === '검토' ? (o.문제 || []).length : (o.items || []).length, done: (o.items || []).filter(x => x.done).length }); } catch (e) { }
   }
   return out.sort((a, b) => (b.t > a.t) - (b.t < a.t));
 }
@@ -5950,7 +5987,7 @@ async function openWorkDlg() {
   workRows = await workList();
   $('#wk-where').textContent = `${bank.root.name}/${WORK_DIR} 폴더에 저장한 작업입니다.`;
   const when = t => (t ? new Date(t).toLocaleString('ko-KR', { dateStyle: 'short', timeStyle: 'short' }) : '-');
-  $('#wk-rows').innerHTML = workRows.length ? workRows.map((r, i) => `<tr><td>${esc(r.n.replace(/_검수\.json$/, ''))}</td><td>${when(r.t)}</td><td>${r.cnt}개 (검수 ${r.done})</td><td style="white-space:nowrap"><button data-wk-load="${i}" class="primary">불러오기</button> <button data-wk-del="${i}">지우기</button></td></tr>`).join('')
+  $('#wk-rows').innerHTML = workRows.length ? workRows.map((r, i) => `<tr><td>${esc(r.n.replace(/_검수\.json$/, ''))}</td><td>${when(r.t)}</td><td>${r.review ? `AI 검토 ${r.cnt}문제` : `${r.cnt}개 (검수 ${r.done})`}</td><td style="white-space:nowrap"><button data-wk-load="${i}" class="primary">${r.review ? "검토 결과 넣기" : "불러오기"}</button> <button data-wk-del="${i}">지우기</button></td></tr>`).join('')
     : '<tr><td colspan="4">저장한 작업이 없습니다.</td></tr>';
   if (!$('#dlg-work').open) $('#dlg-work').showModal();
 }
