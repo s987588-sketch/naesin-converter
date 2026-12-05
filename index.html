@@ -4041,7 +4041,7 @@ function extractText(P, box, skip = [], figs = [], opt = {}) {
   /* 보기·조건 상자: 상자 안에 선으로 그린 네모(글이 든 틀)가 있으면 그 안의 줄은 [보기] … [/보기] 또는 [상자] … [/상자] 로 감쌈.
      네모 위 테두리에 걸친 '보기' 이름표는 글에서 빼고 [보기] 로 */
   const bw = box.x1 - box.x0, midY = c => (c.top + c.bot) / 2;
-  let frames = opt.frames === false ? [] : (P.gfx || []).filter(g => g.stroke && !g.img && g.x1 - g.x0 > bw * 0.35 && g.y1 - g.y0 > 14 && g.y1 - g.y0 < 260 &&
+  let frames = opt.frames === false ? [] : (P.gfx || []).filter(g => (g.stroke || !g.white) && !g.img && g.x1 - g.x0 > bw * 0.35 && g.y1 - g.y0 > 14 && g.y1 - g.y0 < 260 &&
     g.x0 > box.x0 - 4 && g.x1 < box.x1 + 4 && g.y0 > box.y0 - 4 && g.y1 < box.y1 + 14 && !figs.some(r => g.x0 >= r.x0 - 2 && g.x1 <= r.x1 + 2 && g.y0 >= r.y0 - 2 && g.y1 <= r.y1 + 2));
   frames = frames.filter((f, k) => !frames.some((o, m) => m !== k && o.x0 <= f.x0 + 1 && o.x1 >= f.x1 - 1 && o.y0 <= f.y0 + 1 && o.y1 >= f.y1 - 1 && (m < k || o.x1 - o.x0 > f.x1 - f.x0 + 2 || o.y1 - o.y0 > f.y1 - f.y0 + 2)));
   const inFrame = (c, f) => c.x + c.w / 2 > f.x0 && c.x + c.w / 2 < f.x1 && midY(c) > f.y0 + 3 && midY(c) < f.y1 - 2;
@@ -4448,8 +4448,8 @@ function findFigs(P, R) {
     /* 선으로 그린 네모 하나에 글만 든 것(보기 ㄱ.ㄴ.ㄷ. 상자처럼 한글이 적은 틀): 안에 한글이 있고 다른 도형이 거의 없으면 그림이 아님
        (벤 다이어그램은 안에 원이 크거나, 원을 글자로 그려도 이름표가 U, P 같은 영문) */
     const area = e => (e.x1 - e.x0) * (e.y1 - e.y0), mem = els.filter(e => e.x0 >= c.x0 - 0.5 && e.x1 <= c.x1 + 0.5 && e.y0 >= c.y0 - 0.5 && e.y1 <= c.y1 + 0.5);
-    const frame = mem.find(e => e.s && e.x1 - e.x0 > (c.x1 - c.x0) * 0.9 && e.y1 - e.y0 > (c.y1 - c.y0) * 0.8);
-    if (frame && inside.filter(ch => /[가-힣ㄱ-ㅎ]/.test(ch.ch)).length >= 3 && mem.filter(e => e !== frame).reduce((a, e) => a + area(e), 0) < area(frame) * 0.15) continue;
+    const frame = mem.find(e => e.x1 - e.x0 > (c.x1 - c.x0) * 0.9 && e.y1 - e.y0 > (c.y1 - c.y0) * 0.8);
+    if (frame && (inside.filter(ch => /[가-힣ㄱ-ㅎ]/.test(ch.ch)).length >= 3 || inside.length >= 8) && mem.filter(e => e !== frame).reduce((a, e) => a + area(e), 0) < area(frame) * 0.15) continue;
     /* 본문 줄을 가로지르면(그림 안 한글이 그림 밖으로 이어지는 줄) 그림이 아님 */
     if (inside.some(ch => /[가-힣]/.test(ch.ch) && P.chars.some(o => o.ch.trim() && Math.abs(o.base - ch.base) < 2 && inBox(o, R) && !inBox(o, c)))) continue;
     /* 둘레 이름표: 그림 상자에서 12pt 안의 글자 중, 그 줄이 거의 다 그림 둘레에 있는 것만 */
