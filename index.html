@@ -4015,6 +4015,8 @@ const ODD = /[\u0000-\u001f\u007f-\u00af\u00b4-\u00b6\u00b8-\u00d6\u00d8-\u00f6\
 function tidyLines(text) {
   const L = String(text).split('\n'), mathOnly = l => /^(\{(들여|가운데)\})?\$[^$]+\$[.,]?$/.test(l.trim());
   const opens = m => (m.match(/\\\{/g) || []).length - (m.match(/\\\}/g) || []).length;
+  /* 첫 줄의 '{2 (x>1)' 이 칸 맞춤({탭})으로 두 식으로 나뉘어 있으면 먼저 한 식으로 */
+  for (let i = 0; i < L.length; i++) L[i] = L[i].replace(/\$([^$]*\\\{[^$]*)\$\s*\{탭\}\s*\$([^$]*)\$/, (m, a, b) => (opens(a) === 1 ? `$${a} ${b}$` : m));
   for (let i = 0; i < L.length - 1; i++) {
     const segs = [...L[i].matchAll(/\$([^$]*)\$/g)], last = segs[segs.length - 1];
     if (!last || opens(last[1]) !== 1 || !mathOnly(L[i + 1]) || opens(L[i + 1]) !== 0) continue;
@@ -4163,7 +4165,7 @@ function extractText(P, box, skip = [], figs = [], opt = {}) {
       out = out.replace(/\$([^$]*)\$\s*,\s*\$([^$]*)\$/g, (m, x, y) => (open(x) > 0 ? ((changed = true), `$${x}, ${y}$`) : m));
     }
     const lx = L.cs.find(c => c.ch.trim()) || L.cs[0], ink = L.cs.filter(c => c.ch.trim());
-    return { s: out, endSpace, x0: Math.min(...ink.map(c => c.x)), x1: Math.max(...ink.map(c => c.x + c.w)), size: lineSize, frame: frames.findIndex(f => L.cs.filter(c => c.ch.trim()).every(c => inFrame(c, f)) && inFrame(lx, f)) };
+    return { s: out, endSpace, top: L.top, bot: L.bot, x0: Math.min(...ink.map(c => c.x)), x1: Math.max(...ink.map(c => c.x + c.w)), size: lineSize, frame: frames.findIndex(f => L.cs.filter(c => c.ch.trim()).every(c => inFrame(c, f)) && inFrame(lx, f)) };
   /* 그림 아래 이름표(A B 처럼 낱글자만 띄어 놓은 줄)는 버림 */
   }).filter(x => x.s && !/^\$[A-Z](\s+[A-Z])+\$$/.test(x.s.trim()));
   /* 교과서 줄바꿈은 원래 문단으로 이어 붙임: 줄 끝에 빈칸이 있으면 단어 사이(띄어 씀), 없으면 낱말 중간(붙여 씀).
@@ -4183,7 +4185,9 @@ function extractText(P, box, skip = [], figs = [], opt = {}) {
     /* 칸이 좁아 저절로 넘어간 줄(줄 끝이 단 오른쪽 끝까지 찬 줄)은 이어 붙이고, 뜻이 있는 줄바꿈만 남김:
        소문항·선택지 앞, 표시({들여}·{가운데}·{탭}) 줄과 그 다음 줄, 끝이 짧은 줄(문장 끝), 식만 있는 줄 앞뒤 */
     const marks = outLines.map((L, i) => mark(L, i)), onlyMath = L => /^\$[^$]*\$[.,]?$/.test(L.s);
-    const full = L => { const f = frames[L.frame]; return (f ? f.x1 - 3 * L.size : right) - L.x1 < 1.5 * L.size; };
+    /* 오른쪽에 그림이 있는 줄(그림 옆으로 좁게 흐르는 글)은 그림 왼쪽 끝까지 찬 줄이면 이어 붙임 */
+    const figEdge = L => { const fr = (figs || []).filter(r => r.y0 < L.bot + L.size * 1.2 && r.y1 > L.top && r.x0 > L.x1 - 2);   /* 그림이 바로 아랫줄부터 시작해도 */ return fr.length ? Math.min(...fr.map(r => r.x0)) - 2 : null; };
+    const full = L => { const f = frames[L.frame], fe = !f && figEdge(L); return (f ? f.x1 - 3 * L.size : fe != null ? Math.min(fe, right) : right) - L.x1 < 1.5 * L.size; };
     const keepLay = (i) => {
       const a = outLines[i - 1], b = outLines[i];
       return keepBreak(a, b) || marks[i - 1] || marks[i] || /\{탭\}/.test(a.s + b.s) || !full(a) || onlyMath(a) || onlyMath(b);
@@ -4471,6 +4475,13 @@ function findFigs(P, R) {
   const split = (a, b) => { const [l, r] = a.x0 < b.x0 ? [a, b] : [b, a]; return marks.some(m => m.x >= l.x1 - 14 && m.x + m.w <= r.x0 + 14 && m.base > Math.min(a.y0, b.y0) - 4 && m.top < Math.max(a.y1, b.y1)); };
   const row = (a, b) => Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) > 0.5 * Math.min(a.y1 - a.y0, b.y1 - b.y0) && Math.max(a.x0, b.x0) - Math.min(a.x1, b.x1) < 45 && !split(a, b);
   for (let changed = true; changed;) { changed = false; for (let i = 0; i < out.length && !changed; i++) for (let j = i + 1; j < out.length; j++) if (row(out[i], out[j])) { out[i] = join(out[i], out[j]); out.splice(j, 1); changed = true; break; } }
+  /* 그림 상자 가장자리에 걸린 보기 번호(①, ⑶ …)는 글로 남기게 상자를 줄임(왼쪽에 걸리면 번호 오른쪽부터, 아래에 걸리면 번호 위까지) */
+  for (const r of out) for (const m of marks) {
+    const cx = m.x + m.w / 2, cy = (m.top + m.bot) / 2;
+    if (cx <= r.x0 || cx >= r.x1 || cy <= r.y0 || cy >= r.y1) continue;
+    if (cx - r.x0 < 15) r.x0 = m.x + m.w + 1;
+    else if (r.y1 - cy < 15) r.y1 = m.top - 1;
+  }
   return out.sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
 }
 /* 그림 상자 → PNG(같은 쪽은 한 번만 그림) */
